@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#101a17">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23111d1a'/%3E%3Ctext x='32' y='46' text-anchor='middle' font-size='42' font-family='Arial' font-weight='900' fill='%23d4ff58'%3ER%3C/text%3E%3C/svg%3E">
+  <title>RIDGELINE — Wild Recovery</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800;900&family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+</head>
+<body>
+  <main id="game" aria-label="Ridgeline off-road recovery game">
+    <canvas id="scene"></canvas>
+    <div class="grain"></div>
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Ridgeline home"><span class="brand-mark">R</span><span class="brand-copy">RIDGE<span>LINE</span><small>WILD RECOVERY</small></span></a>
+      <div class="weather"><span class="weather-icon">☀</span><div><b>ALPINE BASIN</b><small>Clear skies · 06:42 AM</small></div></div>
+      <div class="top-right"><div class="status-pill"><i></i> FIELD OPS ACTIVE</div><button id="soundBtn" class="icon-btn" aria-label="Toggle sound">♫</button><button id="pauseBtn" class="icon-btn" aria-label="Pause game">Ⅱ</button></div>
+    </header>
+    <section class="mission-card">
+      <div class="mission-kicker"><span>RECOVERY CONTRACT</span><span class="contract-id"># 04—017</span></div>
+      <h1>STUCK IN<br><em>THE CUT</em></h1>
+      <p>Reach the stranded scout and pull them clear of the bog.</p>
+      <div class="mission-progress"><span>RECOVERY</span><b id="missionState">LOCATE SCOUT</b></div>
+      <div class="progress-track"><i id="progressBar"></i></div>
+      <div class="mission-footer"><span>REWARD <b>₡ 1,250</b></span><span>RISK <b class="risk">MODERATE</b></span></div>
+    </section>
+    <aside class="objective"><span class="objective-dot"></span><div><small>OBJECTIVE · 126 M</small><b id="objectiveText">Find the stranded scout</b></div><span class="objective-arrow">↗</span></aside>
+    <section class="telemetry">
+      <div class="telemetry-head"><span>VEHICLE TELEMETRY</span><span class="live"><i></i> LIVE</span></div>
+      <div class="vehicle-name"><div class="vehicle-icon">▰</div><div><b>BRONCO XLT</b><small>4×4 · 2.7L ECOBOOST</small></div><span class="condition">98%</span></div>
+      <div class="gear-row"><div class="gear"><small>GEAR</small><b id="gear">1<span> / 8</span></b></div><div class="speed"><b id="speed">00</b><span>KM/H</span></div><div class="rpm"><small>RPM</small><b id="rpm">1,050</b><div class="rpm-track"><i id="rpmBar"></i></div></div></div>
+      <div class="telemetry-bottom"><span><i class="traction-icon">◉</i> <b id="traction">4WD</b></span><span>DIFF LOCK <b id="diffState" class="off">OFF</b></span></div>
+    </section>
+    <div class="compass"><div class="compass-ring"><span class="north">N</span><span class="needle">▲</span><span class="compass-line"></span></div><span class="heading" id="heading">NE · 042°</span></div>
+    <div class="minimap-frame"><div class="map-label">FIELD MAP <span>● LIVE</span></div><canvas id="minimap" width="180" height="180"></canvas><div class="map-scale">50 M <i></i> 100 M</div></div>
+    <div class="terrain-tag"><span class="terrain-glyph">〰</span><div><small>UNDER WHEEL</small><b id="terrainName">BOG WATER</b></div><span class="grip">41%<i> GRIP</i></span></div>
+    <div class="winch-hud" id="winchHud"><span class="winch-symbol">⌁</span><div><small>WINCH LINE</small><b id="winchText">READY TO DEPLOY</b></div><div class="tension"><small>TENSION</small><b id="tension">—</b></div></div>
+    <div class="toast" id="toast">DIFFERENTIAL LOCK ENGAGED</div>
+    <div class="crosshair"><i></i><b></b></div>
+    <div class="bottom-ui">
+      <div class="drive-controls"><div class="control-row"><button data-key="w" class="key up">▲</button></div><div class="control-row"><button data-key="a" class="key">◀</button><button data-key="s" class="key">▼</button><button data-key="d" class="key">▶</button></div><span>DRIVE</span></div>
+      <div class="control-hints"><span><kbd>WASD</kbd> DRIVE</span><span><kbd>SPACE</kbd> DIFF LOCK</span><span><kbd>E</kbd> WINCH</span><span><kbd>R</kbd> RESET</span></div>
+      <div class="actions"><button id="diffBtn" class="action-btn"><span class="action-icon">⛓</span><span>DIFF LOCK<small>SPACE</small></span><i id="diffLed"></i></button><button id="winchBtn" class="action-btn winch-action"><span class="action-icon">⌁</span><span>DEPLOY WINCH<small>E</small></span><i></i></button></div>
+    </div>
+    <div class="center-message" id="centerMessage"><div class="message-card"><span class="message-icon">Ⅱ</span><small>FIELD OPS PAUSED</small><b>Take a breath, driver.</b><button id="resumeBtn">RESUME DRIVE <span>→</span></button></div></div>
+    <div class="mission-complete" id="completeScreen"><div class="complete-card"><span>CONTRACT COMPLETE</span><h2>GOOD<br><em>WORK.</em></h2><p>The scout is clear. That's one more safe return.</p><div class="reward-line">RECOVERY BONUS <b>+ ₡ 1,250</b></div><button id="continueBtn">BACK TO THE TRAIL <span>→</span></button></div></div>
+    <div class="loading" id="loading"><div class="loading-mark">R</div><b>PREPARING THE TRAIL</b><span>SETTING UP FIELD CONDITIONS</span><i></i></div>
+    <div class="mobile-tip">TOUCH PEDALS TO DRIVE · SWIPE TO LOOK</div>
+  </main>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
