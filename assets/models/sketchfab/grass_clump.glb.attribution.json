@@ -10,9 +10,7 @@
   "glbBytes": 413992,
   "faceCount": 630,
   "vertexCount": 861,
-  "textureCount": 1,
-  "textureMaxResolution": 0,
   "animationCount": 0,
   "animations": [],
-  "notes": "Alpha foliage rendered alpha-tested; material conversion for instanced scatter."
+  "source": "Sketchfab public viewer extraction; normalized for real-time instancing"
 }

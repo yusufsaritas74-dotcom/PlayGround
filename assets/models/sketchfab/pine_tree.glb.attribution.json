@@ -10,9 +10,7 @@
   "glbBytes": 96836,
   "faceCount": 888,
   "vertexCount": 458,
-  "textureCount": 0,
-  "textureMaxResolution": 0,
   "animationCount": 0,
   "animations": [],
-  "notes": "Trunk and crown exported as separate meshes; materials colored in-engine for the forest scene."
+  "source": "Sketchfab public viewer extraction; normalized for real-time instancing"
 }

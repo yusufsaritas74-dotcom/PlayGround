@@ -10,73 +10,32 @@ import {
   loadOptionalGLB
 } from './assets.js';
 import {
-  createSnowAlbedoCanvas,
-  createSnowRoughnessCanvas,
-  createIceRoughnessCanvas,
+  createForestFloorCanvas,
+  createGroundRoughnessCanvas,
+  createPondRoughnessCanvas,
   createContactShadowCanvas,
-  createSoftPuffCanvas
-} from './winter.js';
+  createSoftPuffCanvas,
+  createGlowDotCanvas
+} from './forest.js';
 
 /* ————————————————————————————————————————————————————————————————
-   8 — Subsurface scattering for snow. Injects a wrapped-diffuse + backlit
-   transmission lobe into standard materials so low sun glows through drift
-   crests and snow-laden boughs instead of stopping hard at the surface.
+   7 — Planar reflection: custom Reflector shader for the forest bog pond.
+   A mirrored camera fills a render target; open water is distorted by
+   travelling ripples, while algae / duckweed mats (from the pond mask) stay
+   matte green and break up the reflection.
 ———————————————————————————————————————————————————————————————— */
-const snowSssUniforms = {
-  uSSSSunDir: { value: new THREE.Vector3(-0.75, 0.28, 0.55).normalize() },
-  uSSSColor: { value: new THREE.Color('#ffb078') }
-};
-
-function applySnowSSS(material, strength = 1.0) {
-  if (!material) return material;
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uSSSSunDir = snowSssUniforms.uSSSSunDir;
-    shader.uniforms.uSSSColor = snowSssUniforms.uSSSColor;
-    shader.uniforms.uSSSStrength = { value: strength };
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform vec3 uSSSSunDir;
-        uniform vec3 uSSSColor;
-        uniform float uSSSStrength;`
-      )
-      .replace(
-        '#include <opaque_fragment>',
-        `{
-          vec3 sssV = normalize(vViewPosition);
-          vec3 sssL = normalize((viewMatrix * vec4(uSSSSunDir, 0.0)).xyz);
-          float sssBack = pow(clamp(dot(sssV, sssL), 0.0, 1.0), 2.4);
-          float sssWrap = clamp(dot(normal, sssL) * 0.5 + 0.55, 0.0, 1.0);
-          float sssGraze = 1.0 - clamp(abs(dot(normal, sssV)), 0.0, 1.0);
-          float sss = sssBack * 0.62 + sssWrap * sssWrap * 0.17 + sssGraze * 0.08;
-          outgoingLight += uSSSColor * (0.35 + diffuseColor.rgb * 0.65) * sss * uSSSStrength;
-        }
-        #include <opaque_fragment>`
-      );
-  };
-  material.customProgramCacheKey = () => `snow-sss-${strength}`;
-  return material;
-}
-
-/* ————————————————————————————————————————————————————————————————
-   7 — Planar reflection: custom Reflector shader for the frozen tarn.
-   A mirrored camera fills a render target; clear black-ice patches (from the
-   roughness mask) act as a near-mirror while frost drifts stay powdery snow.
-———————————————————————————————————————————————————————————————— */
-const iceReflectionShader = {
-  name: 'IceReflectionShader',
+const bogWaterShader = {
+  name: 'BogWaterReflectionShader',
   uniforms: {
     color: { value: null },
     tDiffuse: { value: null },
     textureMatrix: { value: null },
     tMask: { value: null },
-    tSnow: { value: null },
     time: { value: 0 },
-    fogColor: { value: new THREE.Color('#8d8fb2') },
-    fogDensity: { value: 0.0078 },
+    fogColor: { value: new THREE.Color('#c7b28c') },
+    fogDensity: { value: 0.005 },
     sunDir: { value: new THREE.Vector3(-0.7, 0.35, 0.5).normalize() },
-    sunColor: { value: new THREE.Color('#ffb478') }
+    sunColor: { value: new THREE.Color('#ffcf8a') }
   },
   vertexShader: /* glsl */ `
     uniform mat4 textureMatrix;
@@ -95,7 +54,6 @@ const iceReflectionShader = {
     uniform vec3 color;
     uniform sampler2D tDiffuse;
     uniform sampler2D tMask;
-    uniform sampler2D tSnow;
     uniform float time;
     uniform vec3 fogColor;
     uniform float fogDensity;
@@ -105,48 +63,38 @@ const iceReflectionShader = {
     varying vec2 vMaskUv;
     varying vec3 vWorldPos;
 
-    float hash21(vec2 p) {
-      p = fract(p * vec2(123.34, 456.21));
-      p += dot(p, p + 45.32);
-      return fract(p.x * p.y);
-    }
-
     void main() {
-      vec2 maskUv = vMaskUv * 1.6;
-      float rough = texture2D(tMask, maskUv).r;
-      // Smooth black-ice clearings vs. wind-blown frost islands.
-      float clear = 1.0 - smoothstep(0.14, 0.6, rough);
+      vec2 maskUv = vMaskUv * 2.0;
+      float mask = texture2D(tMask, maskUv).r;
+      // Dark mask = open water; pale patches = algae / floating needles.
+      float open = 1.0 - smoothstep(0.16, 0.72, mask);
 
-      vec2 snowUv = vMaskUv * 4.0;
-      vec3 snow = texture2D(tSnow, snowUv).rgb;
-      // Warm low sun + cool dusk sky on the frost patches.
-      float ndl = max(sunDir.y, 0.0);
-      vec3 litSnow = snow * (vec3(0.34, 0.4, 0.56) + sunColor * ndl * 0.62);
-
-      // Faint crystalline wobble so the mirror reads as ice, not glass.
-      float w1 = sin(vMaskUv.x * 43.0 + time * 0.32) * 0.0012
-               + sin(vMaskUv.y * 61.0 - time * 0.27) * 0.0009;
-      float w2 = cos(vMaskUv.y * 37.0 + time * 0.21) * 0.001
-               + sin((vMaskUv.x + vMaskUv.y) * 29.0 - time * 0.19) * 0.0008;
+      // Travelling ripples distort the planar reflection.
+      float r1 = sin(vWorldPos.x * 2.3 + time * 0.95) * cos(vWorldPos.z * 1.9 - time * 0.72);
+      float r2 = sin((vWorldPos.x + vWorldPos.z) * 3.7 - time * 1.3);
+      float r3 = sin(vWorldPos.z * 5.1 + time * 1.6);
+      vec2 wob = vec2(r1 + r3 * 0.4, r2) * 0.0021;
       vec4 proj = vUv;
-      proj.x += w1 * proj.w;
-      proj.y += w2 * proj.w;
+      proj.x += wob.x * proj.w;
+      proj.y += wob.y * proj.w;
       vec3 refl = texture2DProj(tDiffuse, proj).rgb;
-      refl *= mix(vec3(0.84, 0.92, 1.0), color, 0.4);
+      refl *= mix(vec3(0.70, 0.78, 0.62), color, 0.55);
 
       vec3 V = normalize(cameraPosition - vWorldPos);
-      float fres = pow(1.0 - clamp(V.y, 0.0, 1.0), 2.6);
-      float mirror = clamp(clear * (0.46 + 0.44 * fres) + 0.045, 0.0, 0.93);
+      float fres = pow(1.0 - clamp(V.y, 0.0, 1.0), 2.4);
 
-      // Deep glacial blue under the clear ice.
-      vec3 iceBody = vec3(0.035, 0.085, 0.145) + vec3(0.05, 0.1, 0.14) * (0.4 + 0.6 * fres);
-      vec3 frostTint = mix(vec3(0.62, 0.72, 0.86), vec3(0.5, 0.64, 0.8), clear);
-      vec3 base = mix(litSnow * frostTint + vec3(0.035, 0.05, 0.075), iceBody, clear);
-      vec3 col = mix(base, refl + iceBody * 0.22, mirror);
+      // Murky forest-bog body colour vs. green algae mats.
+      vec3 body = vec3(0.055, 0.052, 0.03) + vec3(0.042, 0.045, 0.02) * (0.4 + 0.6 * fres);
+      vec3 algae = vec3(0.13, 0.17, 0.07);
+      vec3 base = mix(body, algae, (1.0 - open) * 0.7);
 
-      // Frozen crystal sparkle on the frosted zones.
-      float sparkle = step(0.9975, hash21(floor(snowUv * 180.0))) * (1.0 - clear * 0.6);
-      col += sparkle * vec3(0.55, 0.62, 0.72);
+      float mirror = clamp(open * (0.22 + 0.4 * fres) + 0.05, 0.0, 0.72);
+      vec3 col = mix(base, refl * 0.78 + body * 0.3, mirror);
+
+      // Low-sun sparkle across open water.
+      float glint = pow(max(0.0, sin(vWorldPos.x * 8.4 + time * 2.1) * sin(vWorldPos.z * 7.7 - time * 1.7)), 16.0);
+      col += sunColor * glint * open * 0.28;
+      col += vec3(0.045, 0.04, 0.028) * max(0.0, r1) * fres;
 
       float dist = length(vWorldPos - cameraPosition);
       float fogF = 1.0 - exp(-fogDensity * fogDensity * dist * dist);
@@ -199,11 +147,22 @@ function detectSoftwareRenderer() {
 const softwareGPU = detectSoftwareRenderer();
 const lowPower = forceLite || (!forceHigh && (isTouch || softwareGPU));
 
-const WORLD = { minX: -66, maxX: 66, minZ: -104, maxZ: 40 };
-const START = { x: 0, z: 8, yaw: -0.12 };
-const SCOUT_START = { x: 12, z: -26, yaw: Math.PI };
-const BOG = { x: 10, z: -35, radius: 20 };
-const WATER_Y = -1.02;
+// Forest map expanded to a 204 × 232 m drivable basin inside a 230 × 260 m terrain.
+const WORLD = { minX: -102, maxX: 102, minZ: -154, maxZ: 78 };
+const TERRAIN = { minX: -115, maxX: 115, minZ: -168, maxZ: 92 };
+const TERRAIN_CX = (TERRAIN.minX + TERRAIN.maxX) / 2;
+const TERRAIN_CZ = (TERRAIN.minZ + TERRAIN.maxZ) / 2;
+const TERRAIN_W = TERRAIN.maxX - TERRAIN.minX;
+const TERRAIN_D = TERRAIN.maxZ - TERRAIN.minZ;
+const START = { x: -6, z: 48, yaw: -0.1 };
+const SCOUT_START = { x: 64, z: -150, yaw: Math.PI * 0.82 };
+const BOG = { x: 4, z: -46, radius: 19 };
+// Ranger cabins & campsites scattered along the trail (Sketchfab log cabin instances).
+const CABIN_SITES = [
+  { x: -19, z: 25, rot: 0.72, scale: 1.4, name: 'PINE HOLLOW' },
+  { x: 34, z: -106, rot: -0.86, scale: 1.5, name: 'BOG EDGE' },
+  { x: -31, z: -86, rot: 2.15, scale: 1.32, name: 'RIDGE CAMP' }
+];
 const WHEEL_R = 0.5;
 const WHEEL_Y = 0.5;
 const WHEELBASE = 2.8;
@@ -224,40 +183,54 @@ function bogDist(x, z) {
   return Math.hypot(x - BOG.x, z - BOG.z);
 }
 function bogWet(x, z) {
-  return 1 - smoothstep(7, 21, bogDist(x, z));
+  return 1 - smoothstep(9, 23, bogDist(x, z));
 }
 function groundY(x, z) {
-  const t = Math.max(0, 1 - bogDist(x, z) / BOG.radius);
+  const bd = bogDist(x, z);
+  const t = Math.max(0, 1 - bd / BOG.radius);
+  // Low earth berm ringing the bog keeps water tucked in the basin.
+  const rim = Math.exp(-Math.pow((bd - BOG.radius - 1.5) / 7, 2));
   return (
     0.55 * Math.sin(x * 0.075) +
     0.38 * Math.sin(z * 0.09) +
-    0.22 * Math.sin((x + z) * 0.16) -
-    2.8 * Math.pow(t, 1.15)
+    0.22 * Math.sin((x + z) * 0.16) +
+    0.95 * Math.sin(x * 0.026 + 0.6) * Math.cos(z * 0.023) +
+    0.42 * Math.sin(x * 0.034 - z * 0.029) +
+    rim * 0.5 -
+    3.4 * Math.pow(t, 1.15)
   );
 }
+const WATER_Y = groundY(BOG.x, BOG.z) + 1.08;
 
 const trailCurve = new THREE.CatmullRomCurve3(
   [
-    [0, 0, 23],
-    [1.1, 0, 13],
-    [0.4, 0, 4],
-    [2.4, 0, -6],
-    [7.2, 0, -14],
-    [11.6, 0, -20],
-    [17.5, 0, -24],
-    [22.5, 0, -30],
-    [24.2, 0, -38],
-    [21, 0, -47],
-    [13, 0, -57],
-    [7, 0, -70],
-    [4, 0, -86],
-    [2, 0, -101]
+    [-8, 0, 68],
+    [-5, 0, 56],
+    [-3, 0, 46],
+    [1, 0, 35],
+    [4, 0, 24],
+    [8, 0, 13],
+    [13, 0, 2],
+    [18, 0, -10],
+    [22, 0, -23],
+    [22.5, 0, -35],
+    [18, 0, -46],
+    [12, 0, -57],
+    [4, 0, -67],
+    [-5, 0, -79],
+    [-12, 0, -93],
+    [-8, 0, -106],
+    [4, 0, -116],
+    [20, 0, -122],
+    [38, 0, -129],
+    [54, 0, -139],
+    [64, 0, -150]
   ].map((p) => new THREE.Vector3(p[0], p[1], p[2])),
   false,
   'catmullrom',
   0.5
 );
-const trailPath = trailCurve.getSpacedPoints(240).map((p) => ({ x: p.x, z: p.z }));
+const trailPath = trailCurve.getSpacedPoints(400).map((p) => ({ x: p.x, z: p.z }));
 
 function trailDist(x, z) {
   let best = 1e9;
@@ -274,10 +247,10 @@ function trailFactor(x, z) {
 }
 
 /* Churned-mud field: remembers ruts so re-driving a line is softer and messier */
-const CH_W = 76;
-const CH_H = 110;
-const CH_MINX = -76;
-const CH_MINZ = -110;
+const CH_W = 112;
+const CH_H = 128;
+const CH_MINX = -112;
+const CH_MINZ = -162;
 const CH_CELL = 2;
 const churnGrid = new Float32Array(CH_W * CH_H);
 
@@ -879,10 +852,10 @@ renderer.toneMappingExposure = 1.04;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#66759c');
-scene.fog = new THREE.FogExp2('#8a8fb0', 0.0078);
+scene.background = new THREE.Color('#9db2b4');
+scene.fog = new THREE.FogExp2('#c4b592', 0.0048);
 
-const camera = new THREE.PerspectiveCamera(isTouch ? 54 : 48, innerWidth / innerHeight, 0.1, 320);
+const camera = new THREE.PerspectiveCamera(isTouch ? 54 : 48, innerWidth / innerHeight, 0.1, 420);
 camera.position.set(0, 8, 20);
 
 /* ————————————————————————————————————————————————————————————————
@@ -993,22 +966,22 @@ function renderFrame() {
   renderer.render(gradeScene, gradeCamera);
 }
 
-// 5 — Evening light rig: low warm sun, peach sky fill, cold blue snow bounce.
-const hemi = new THREE.HemisphereLight('#ffd2a6', '#27345a', 0.52);
+// 5 — Golden-hour light rig: warm low sun, hazy sky fill and mossy ground bounce.
+const hemi = new THREE.HemisphereLight('#d9e8ff', '#3a3320', 0.7);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight('#ffb478', 3.0);
-sun.position.set(-42, 16, 30);
+const sun = new THREE.DirectionalLight('#ffd39c', 3.1);
+sun.position.set(-46, 22, 32);
 // 6 — Soft sun shadows: even lite mode keeps a 1k PCFSoft map so the pines
 // throw long, feathered shadows across the trail.
 sun.castShadow = true;
 const shadowSize = lowPower ? 1024 : 2048;
 sun.shadow.mapSize.set(shadowSize, shadowSize);
-sun.shadow.camera.left = -46;
-sun.shadow.camera.right = 46;
-sun.shadow.camera.top = 46;
-sun.shadow.camera.bottom = -46;
+sun.shadow.camera.left = -54;
+sun.shadow.camera.right = 54;
+sun.shadow.camera.top = 54;
+sun.shadow.camera.bottom = -54;
 sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 150;
+sun.shadow.camera.far = 170;
 sun.shadow.bias = -0.0009;
 sun.shadow.normalBias = 0.045;
 sun.shadow.radius = 4;
@@ -1024,8 +997,8 @@ const mudCanvas = document.createElement('canvas');
 mudCanvas.width = MUD_SIZE;
 mudCanvas.height = MUD_SIZE;
 const mudCtx = mudCanvas.getContext('2d');
-const mudTexelX = MUD_SIZE / 150; // terrain spans x[-75,75], z[-110,110]
-const mudTexelZ = MUD_SIZE / 220;
+const mudTexelX = MUD_SIZE / TERRAIN_W;
+const mudTexelZ = MUD_SIZE / TERRAIN_D;
 let mudTexture = null;
 let mudDirty = true;
 let lastMudUpload = 0;
@@ -1045,67 +1018,76 @@ let rutNormalTexture = null;
 let rutNormalFinished = false;
 
 // 3 — Dynamic roughness map paired with the mud overlay: bright strokes = matte
-// tyre-packed snow ruts and churned powder, dark pools = glazed ice that shines.
+// tyre-packed damp ruts and churned mud, dark pools = standing water that shines.
 const rutRoughCanvas = document.createElement('canvas');
 rutRoughCanvas.width = rutRoughCanvas.height = MUD_SIZE;
 const rutRoughCtx = rutRoughCanvas.getContext('2d');
 let rutRoughTexture = null;
 
 function mudSpaceTransform() {
-  mudCtx.setTransform(mudTexelX, 0, 0, mudTexelZ, 75 * mudTexelX, 110 * mudTexelZ);
+  mudCtx.setTransform(mudTexelX, 0, 0, mudTexelZ, -TERRAIN.minX * mudTexelX, -TERRAIN.minZ * mudTexelZ);
 }
 
 function paintMudBase() {
-  mudCtx.setTransform(1, 0, 0, 1, 0, 0);
-  mudCtx.clearRect(0, 0, MUD_SIZE, MUD_SIZE);
-  mudCtx.setTransform(mudTexelX, 0, 0, mudTexelZ, 75 * mudTexelX, 110 * mudTexelZ);
-  rutHeightCtx.setTransform(1, 0, 0, 1, 0, 0);
+  const tx = -TERRAIN.minX * mudTexelX;
+  const tz = -TERRAIN.minZ * mudTexelZ;
+  for (const ctx2d of [mudCtx, rutHeightCtx, rutRoughCtx]) {
+    ctx2d.setTransform(1, 0, 0, 1, 0, 0);
+    ctx2d.clearRect(0, 0, MUD_SIZE, MUD_SIZE);
+  }
   rutHeightCtx.fillStyle = '#808080';
   rutHeightCtx.fillRect(0, 0, MUD_SIZE, MUD_SIZE);
-  rutHeightCtx.setTransform(mudTexelX, 0, 0, mudTexelZ, 75 * mudTexelX, 110 * mudTexelZ);
-  rutRoughCtx.setTransform(1, 0, 0, 1, 0, 0);
-  rutRoughCtx.fillStyle = '#d6d6d6'; // wind-packed snow ~0.84 roughness
+  // Dry forest loam starts matte (roughness ~0.78).
+  rutRoughCtx.fillStyle = '#c8c8c8';
   rutRoughCtx.fillRect(0, 0, MUD_SIZE, MUD_SIZE);
-  rutRoughCtx.setTransform(mudTexelX, 0, 0, mudTexelZ, 75 * mudTexelX, 110 * mudTexelZ);
+  for (const ctx2d of [mudCtx, rutHeightCtx, rutRoughCtx]) {
+    ctx2d.setTransform(mudTexelX, 0, 0, mudTexelZ, tx, tz);
+  }
 
-  // 3 — Wind-scoured blue ice glaze along the tarn shore: glossy (dark) in the
-  // roughness map so it catches the sky, fading back to matte snow at the rim.
-  let rg = rutRoughCtx.createRadialGradient(BOG.x, BOG.z, 7, BOG.x, BOG.z, 24);
-  rg.addColorStop(0, 'rgba(38, 38, 38, 0.86)');
-  rg.addColorStop(0.55, 'rgba(62, 62, 62, 0.58)');
-  rg.addColorStop(1, 'rgba(120, 120, 120, 0)');
+  // --- Wet bog basin: dark organic mud that turns glossy where water pools ---
+  let rg = rutRoughCtx.createRadialGradient(BOG.x, BOG.z, 4, BOG.x, BOG.z, BOG.radius + 8);
+  rg.addColorStop(0, 'rgba(54, 54, 54, 0.92)');
+  rg.addColorStop(0.55, 'rgba(78, 78, 78, 0.7)');
+  rg.addColorStop(1, 'rgba(140, 140, 140, 0)');
   rutRoughCtx.fillStyle = rg;
   rutRoughCtx.beginPath();
-  rutRoughCtx.arc(BOG.x, BOG.z, 24, 0, Math.PI * 2);
+  rutRoughCtx.arc(BOG.x, BOG.z, BOG.radius + 8, 0, Math.PI * 2);
   rutRoughCtx.fill();
 
-  // Wind-scoured blue ice glaze along the tarn shore
-  let g = mudCtx.createRadialGradient(BOG.x, BOG.z, 8, BOG.x, BOG.z, 27);
-  g.addColorStop(0, 'rgba(120, 150, 190, 0.30)');
-  g.addColorStop(0.55, 'rgba(120, 150, 190, 0.16)');
-  g.addColorStop(1, 'rgba(120, 150, 190, 0)');
+  let g = mudCtx.createRadialGradient(BOG.x, BOG.z, 3, BOG.x, BOG.z, BOG.radius + 10);
+  g.addColorStop(0, 'rgba(36, 26, 15, 0.78)');
+  g.addColorStop(0.45, 'rgba(48, 35, 21, 0.56)');
+  g.addColorStop(0.78, 'rgba(62, 47, 29, 0.3)');
+  g.addColorStop(1, 'rgba(70, 54, 34, 0)');
   mudCtx.fillStyle = g;
   mudCtx.beginPath();
-  mudCtx.arc(BOG.x, BOG.z, 27, 0, Math.PI * 2);
+  mudCtx.arc(BOG.x, BOG.z, BOG.radius + 10, 0, Math.PI * 2);
   mudCtx.fill();
 
-  // Snowdrift hollows around the tarn rim
-  for (let i = 0; i < 46; i++) {
+  // Damp hollows & churned wallows scattered around the bog rim.
+  for (let i = 0; i < 56; i++) {
     const a = (i * 2.399) % (Math.PI * 2);
-    const r = 4 + ((i * 7.31) % 19);
+    const r = 4 + ((i * 7.31) % (BOG.radius + 5));
     const px = BOG.x + Math.cos(a) * r;
-    const pz = BOG.z + Math.sin(a) * r * 0.85;
-    const rad = 1.4 + ((i * 3.17) % 3.0);
+    const pz = BOG.z + Math.sin(a) * r * 0.86;
+    const rad = 1.5 + ((i * 3.17) % 3.4);
     const pg = mudCtx.createRadialGradient(px, pz, 0, px, pz, rad);
-    pg.addColorStop(0, 'rgba(108, 134, 172, 0.14)');
-    pg.addColorStop(1, 'rgba(108, 134, 172, 0)');
+    pg.addColorStop(0, 'rgba(41, 29, 17, 0.3)');
+    pg.addColorStop(1, 'rgba(41, 29, 17, 0)');
     mudCtx.fillStyle = pg;
     mudCtx.beginPath();
     mudCtx.arc(px, pz, rad, 0, Math.PI * 2);
     mudCtx.fill();
+    const rgp = rutRoughCtx.createRadialGradient(px, pz, 0, px, pz, rad);
+    rgp.addColorStop(0, 'rgba(92, 92, 92, 0.34)');
+    rgp.addColorStop(1, 'rgba(92, 92, 92, 0)');
+    rutRoughCtx.fillStyle = rgp;
+    rutRoughCtx.beginPath();
+    rutRoughCtx.arc(px, pz, rad, 0, Math.PI * 2);
+    rutRoughCtx.fill();
   }
 
-  // Pre-worn twin ruts along the trail, pressed into the snowpack
+  // Pre-worn twin ruts along the trail, pressed into damp forest soil.
   const drawTrailRuts = (ctx2d, offset, width, color) => {
     ctx2d.beginPath();
     for (let i = 0; i < trailPath.length; i++) {
@@ -1130,33 +1112,34 @@ function paintMudBase() {
     ctx2d.lineJoin = 'round';
     ctx2d.stroke();
   };
-  drawTrailRuts(mudCtx, -0.66, 1.75, 'rgba(96, 120, 158, 0.34)');
-  drawTrailRuts(mudCtx, 0.66, 1.75, 'rgba(96, 120, 158, 0.34)');
-  drawTrailRuts(mudCtx, -0.66, 0.56, 'rgba(70, 92, 130, 0.55)');
-  drawTrailRuts(mudCtx, 0.66, 0.56, 'rgba(70, 92, 130, 0.55)');
+  drawTrailRuts(mudCtx, 0, 4.5, 'rgba(70, 51, 31, 0.28)');
+  drawTrailRuts(mudCtx, -0.66, 1.7, 'rgba(54, 38, 21, 0.48)');
+  drawTrailRuts(mudCtx, 0.66, 1.7, 'rgba(54, 38, 21, 0.48)');
+  drawTrailRuts(mudCtx, -0.66, 0.56, 'rgba(34, 23, 12, 0.62)');
+  drawTrailRuts(mudCtx, 0.66, 0.56, 'rgba(34, 23, 12, 0.62)');
 
   // Height field for the same ruts (soft shoulder, deep central groove)
-  drawTrailRuts(rutHeightCtx, -0.66, 2.1, 'rgba(0, 0, 0, 0.26)');
-  drawTrailRuts(rutHeightCtx, 0.66, 2.1, 'rgba(0, 0, 0, 0.26)');
-  drawTrailRuts(rutHeightCtx, -0.66, 0.64, 'rgba(0, 0, 0, 0.74)');
-  drawTrailRuts(rutHeightCtx, 0.66, 0.64, 'rgba(0, 0, 0, 0.74)');
+  drawTrailRuts(rutHeightCtx, -0.66, 2.1, 'rgba(0, 0, 0, 0.24)');
+  drawTrailRuts(rutHeightCtx, 0.66, 2.1, 'rgba(0, 0, 0, 0.24)');
+  drawTrailRuts(rutHeightCtx, -0.66, 0.64, 'rgba(0, 0, 0, 0.72)');
+  drawTrailRuts(rutHeightCtx, 0.66, 0.64, 'rgba(0, 0, 0, 0.72)');
 
-  // Roughness field: packed ruts are matte (near-white) while the smooth ice
-  // shoulders between them stay slightly glossier.
-  drawTrailRuts(rutRoughCtx, -0.66, 2.1, 'rgba(248, 248, 248, 0.55)');
-  drawTrailRuts(rutRoughCtx, 0.66, 2.1, 'rgba(248, 248, 248, 0.55)');
-  drawTrailRuts(rutRoughCtx, -0.66, 0.64, 'rgba(255, 255, 255, 0.85)');
-  drawTrailRuts(rutRoughCtx, 0.66, 0.64, 'rgba(255, 255, 255, 0.85)');
+  // Roughness field: damp packed ruts read glossier (darker) than dry loam.
+  drawTrailRuts(rutRoughCtx, 0, 4.2, 'rgba(150, 150, 150, 0.32)');
+  drawTrailRuts(rutRoughCtx, -0.66, 1.9, 'rgba(112, 112, 112, 0.5)');
+  drawTrailRuts(rutRoughCtx, 0.66, 1.9, 'rgba(112, 112, 112, 0.5)');
+  drawTrailRuts(rutRoughCtx, -0.66, 0.64, 'rgba(80, 80, 80, 0.8)');
+  drawTrailRuts(rutRoughCtx, 0.66, 0.64, 'rgba(80, 80, 80, 0.8)');
 
   mudDirty = true;
 }
 
 function paintRut(x, z, radius, alpha) {
-  if (x < -74 || x > 74 || z < -109 || z > 109) return;
+  if (x < TERRAIN.minX + 2 || x > TERRAIN.maxX - 2 || z < TERRAIN.minZ + 2 || z > TERRAIN.maxZ - 2) return;
   const g = mudCtx.createRadialGradient(x, z, 0, x, z, radius);
-  g.addColorStop(0, `rgba(70, 92, 130, ${alpha * 1.45})`);
-  g.addColorStop(0.58, `rgba(90, 114, 152, ${alpha})`);
-  g.addColorStop(1, 'rgba(104, 128, 166, 0)');
+  g.addColorStop(0, `rgba(36, 24, 13, ${Math.min(0.95, alpha * 1.5)})`);
+  g.addColorStop(0.58, `rgba(58, 41, 24, ${alpha})`);
+  g.addColorStop(1, 'rgba(74, 56, 34, 0)');
   mudCtx.fillStyle = g;
   mudCtx.beginPath();
   mudCtx.arc(x, z, radius, 0, Math.PI * 2);
@@ -1174,13 +1157,13 @@ function paintRut(x, z, radius, alpha) {
   rutHeightCtx.arc(x, z, radius * 1.08, 0, Math.PI * 2);
   rutHeightCtx.fill();
 
-  // Freshly spun ruts expose rough, matte snow (push roughness toward white).
-  const roughDepth = Math.min(0.92, alpha * 3.4);
+  // Freshly spun mud is wet and glossy, so push roughness lower (darker).
+  const roughDepth = Math.min(0.82, alpha * 3.0);
   const rg = rutRoughCtx.createRadialGradient(x, z, 0, x, z, radius * 1.08);
-  rg.addColorStop(0, `rgba(255, 255, 255, ${roughDepth})`);
-  rg.addColorStop(0.58, `rgba(250, 250, 250, ${roughDepth * 0.72})`);
-  rg.addColorStop(0.84, `rgba(244, 244, 244, ${roughDepth * 0.2})`);
-  rg.addColorStop(1, 'rgba(240, 240, 240, 0)');
+  rg.addColorStop(0, `rgba(88, 88, 88, ${roughDepth})`);
+  rg.addColorStop(0.58, `rgba(112, 112, 112, ${roughDepth * 0.72})`);
+  rg.addColorStop(0.84, `rgba(150, 150, 150, ${roughDepth * 0.2})`);
+  rg.addColorStop(1, 'rgba(190, 190, 190, 0)');
   rutRoughCtx.fillStyle = rg;
   rutRoughCtx.beginPath();
   rutRoughCtx.arc(x, z, radius * 1.08, 0, Math.PI * 2);
@@ -1226,19 +1209,19 @@ function updateRutNormalTexture() {
 }
 
 function paintSplat(x, z, radius, alpha) {
-  if (x < -74 || x > 74 || z < -109 || z > 109) return;
+  if (x < TERRAIN.minX + 2 || x > TERRAIN.maxX - 2 || z < TERRAIN.minZ + 2 || z > TERRAIN.maxZ - 2) return;
   const g = mudCtx.createRadialGradient(x, z, 0, x, z, radius);
-  g.addColorStop(0, `rgba(82, 104, 140, ${alpha * 1.2})`);
-  g.addColorStop(0.65, `rgba(100, 124, 162, ${alpha * 0.65})`);
-  g.addColorStop(1, 'rgba(108, 132, 170, 0)');
+  g.addColorStop(0, `rgba(48, 33, 18, ${Math.min(0.9, alpha * 1.3)})`);
+  g.addColorStop(0.65, `rgba(66, 47, 27, ${alpha * 0.68})`);
+  g.addColorStop(1, 'rgba(76, 58, 35, 0)');
   mudCtx.fillStyle = g;
   mudCtx.beginPath();
   mudCtx.arc(x, z, radius, 0, Math.PI * 2);
   mudCtx.fill();
-  // Snow flung onto the ice packs into matte clumps.
+  // Wet flung mud lands glossy.
   const sg = rutRoughCtx.createRadialGradient(x, z, 0, x, z, radius);
-  sg.addColorStop(0, `rgba(250, 250, 250, ${Math.min(0.9, alpha * 4.2)})`);
-  sg.addColorStop(1, 'rgba(250, 250, 250, 0)');
+  sg.addColorStop(0, `rgba(96, 96, 96, ${Math.min(0.8, alpha * 3.8)})`);
+  sg.addColorStop(1, 'rgba(130, 130, 130, 0)');
   rutRoughCtx.fillStyle = sg;
   rutRoughCtx.beginPath();
   rutRoughCtx.arc(x, z, radius, 0, Math.PI * 2);
@@ -1257,18 +1240,23 @@ let iceReflectionMat = null;
 let cable = null;
 let cablePositions = null;
 let mudParticles = null;
-const snowMist = [];
+const dustMist = [];
 let mistCursor = 0;
 let mudTextureObj = null;
 let beacon = null;
 const particlePool = [];
 const colliders = [];
+const npcActors = [];
+const smokePuffs = [];
+const flickerLights = [];
+const fireflies = [];
+const CABIN_OCCUPANCY = [];
 let particleCursor = 0;
 const particleDummy = new THREE.Object3D();
 const ripples = [];
 let rippleCursor = 0;
 const dummy = new THREE.Object3D();
-const SNOW_TINT = new THREE.Color('#a9bdd6');
+const MUD_TINT = new THREE.Color('#5a4330');
 
 function geometryBox(w, h, d) {
   return new THREE.BoxGeometry(w, h, d);
@@ -1491,7 +1479,7 @@ function updateMudOnTruck(force = false) {
   const mud = clamp(player.mudiness, 0, 1);
   for (let i = 0; i < ud.bodyMats.length; i++) {
     const mat = ud.bodyMats[i];
-    mat.color.copy(ud.bodyBase[i]).lerp(SNOW_TINT, mud * 0.42);
+    mat.color.copy(ud.bodyBase[i]).lerp(MUD_TINT, mud * 0.46);
     mat.roughness = clamp(ud.bodyRough[i] + mud * 0.24, 0.04, 1);
   }
 }
@@ -1711,37 +1699,82 @@ function nearStartOrScout(x, z, rs = 7, rn = 5) {
   return Math.hypot(x - START.x, z - START.z) < rs || Math.hypot(x - SCOUT_START.x, z - SCOUT_START.z) < rn;
 }
 
+function nearCabin(x, z, extra = 0) {
+  return CABIN_SITES.some((c) => Math.hypot(x - c.x, z - c.z) < 7.4 * c.scale + extra);
+}
+
 let treePositions = [];
 
 function generateTreePositions() {
-  const count = lowPower ? 72 : 155;
+  // Forest density scales with the expanded 230 × 260 m basin.
+  const count = lowPower ? 150 : isTouch ? 300 : 520;
   const treePos = [];
   let guard = 0;
-  while (treePos.length < count && guard < count * 30) {
+  const minSpacing = lowPower ? 4.3 : isTouch ? 3.7 : 3.25;
+  while (treePos.length < count && guard < count * 36) {
     guard++;
-    const x = srange(-70, 70);
-    const z = srange(-102, 38);
-    if (trailDist(x, z) < 5.2) continue;
-    if (bogDist(x, z) < 23.5) continue;
-    if (nearStartOrScout(x, z, 9, 6)) continue;
+    const x = srange(TERRAIN.minX + 4, TERRAIN.maxX - 4);
+    const z = srange(TERRAIN.minZ + 5, TERRAIN.maxZ - 5);
+    if (trailDist(x, z) < 5.4) continue;
+    if (bogDist(x, z) < BOG.radius + 4.5) continue;
+    if (nearStartOrScout(x, z, 10, 8)) continue;
+    if (nearCabin(x, z, 1.6)) continue;
     let tooClose = false;
     for (const t of treePos) {
-      if (Math.hypot(t.x - x, t.z - z) < 3.1) {
+      if (Math.hypot(t.x - x, t.z - z) < minSpacing) {
         tooClose = true;
         break;
       }
     }
     if (!tooClose) treePos.push({ x, z });
   }
-  // One deterministic scale per tree, shared by terrain AO, decals and meshes.
-  for (const t of treePos) t.s = srange(0.75, 1.72);
+  // One deterministic scale per tree, shared by terrain AO, colliders and meshes.
+  for (const t of treePos) t.s = srange(0.78, 1.78);
   return treePos;
 }
 
-function buildPines(textures) {
+function buildPines(textures, scenery) {
   const treePos = treePositions.length ? treePositions : generateTreePositions();
   treePositions = treePos;
 
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const pos = new THREE.Vector3();
+  const scl = new THREE.Vector3();
+  const yAxis = new THREE.Vector3(0, 1, 0);
+  const color = new THREE.Color();
+
+  // Primary path: low-poly Sketchfab pine (trunk + layered crown merged into
+  // one 888-triangle instancing template, vertex-coloured, one draw call).
+  if (scenery?.pine?.geometry) {
+    const tmpl = scenery.pine;
+    const mesh = new THREE.InstancedMesh(tmpl.geometry, tmpl.material, treePos.length);
+    treePos.forEach((t, i) => {
+      const H = t.s * 7.2;
+      const radial = H * (0.94 + (t.s - 0.78) * 0.1);
+      const base = groundY(t.x, t.z) - 0.08;
+      q.setFromAxisAngle(yAxis, srange(0, Math.PI * 2));
+      pos.set(t.x, base, t.z);
+      scl.set(radial, H, radial);
+      m.compose(pos, q, scl);
+      mesh.setMatrixAt(i, m);
+      const tint = 0.82 + srange(-0.08, 0.1);
+      color.setRGB(tint * srange(0.93, 1.05), tint, tint * srange(0.84, 0.98));
+      mesh.setColorAt(i, color);
+      if (t.x > WORLD.minX - 2 && t.x < WORLD.maxX + 2 && t.z > WORLD.minZ - 2 && t.z < WORLD.maxZ + 2) {
+        colliders.push({ x: t.x, z: t.z, r: 0.34 + H * 0.036, type: 'tree' });
+      }
+    });
+    mesh.castShadow = true;
+    mesh.receiveShadow = false;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    scene.add(mesh);
+    return;
+  }
+
+  // Fallback: procedural stacked-cone pines with Poly Haven bark textures.
   const barkMap = textures.barkDiff ? tiled(textures.barkDiff, 1, 2.2) : null;
   const barkNormal = textures.barkNormal ? tiled(textures.barkNormal, 1, 2.2) : null;
   const trunkGeo = new THREE.CylinderGeometry(0.11, 0.21, 2.4, 7);
@@ -1761,42 +1794,27 @@ function buildPines(textures) {
     metalness: 0,
     flatShading: true
   });
-
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treePos.length);
-  const crowns = [0, 1, 2, 3].map((i) => new THREE.InstancedMesh(crownGeo, crownMat, treePos.length));
-  const snowCapMat = applySnowSSS(new THREE.MeshStandardMaterial({
-    color: '#e9f1fb',
-    roughness: 0.88,
-    metalness: 0,
-    flatShading: true,
-    emissive: '#1c2740',
-    emissiveIntensity: 0.18
-  }), 0.95);
-  const snowCaps = new THREE.InstancedMesh(crownGeo, snowCapMat, treePos.length);
+  const crowns = [0, 1, 2, 3].map(() => new THREE.InstancedMesh(crownGeo, crownMat, treePos.length));
   const layerSpecs = [
     { off: 0.7, w: 1.68, h: 2.0 },
     { off: 1.72, w: 1.34, h: 1.85 },
     { off: 2.78, w: 0.96, h: 1.65 },
     { off: 3.62, w: 0.56, h: 1.35 }
   ];
-  const color = new THREE.Color();
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const pos = new THREE.Vector3();
-  const scl = new THREE.Vector3();
-  const yAxis = new THREE.Vector3(0, 1, 0);
 
   treePos.forEach((t, i) => {
     const s = t.s;
     const base = groundY(t.x, t.z) - 0.12;
-    const rot = srange(0, Math.PI * 2);
-    q.setFromAxisAngle(yAxis, rot);
+    q.setFromAxisAngle(yAxis, srange(0, Math.PI * 2));
     pos.set(t.x, base, t.z);
     scl.set(s * 1.4, s * 1.72, s * 1.4);
     m.compose(pos, q, scl);
     trunks.setMatrixAt(i, m);
-    colliders.push({ x: t.x, z: t.z, r: 0.46 * s, type: 'tree' });
-    color.setHSL(0.405 + srange(-0.018, 0.022), 0.34 + srange(-0.07, 0.08), 0.15 + srange(-0.03, 0.05), THREE.SRGBColorSpace);
+    if (t.x > WORLD.minX - 2 && t.x < WORLD.maxX + 2 && t.z > WORLD.minZ - 2 && t.z < WORLD.maxZ + 2) {
+      colliders.push({ x: t.x, z: t.z, r: 0.46 * s, type: 'tree' });
+    }
+    color.setHSL(0.29 + srange(-0.02, 0.03), 0.38 + srange(-0.07, 0.08), 0.27 + srange(-0.04, 0.06), THREE.SRGBColorSpace);
     layerSpecs.forEach((layer, li) => {
       pos.set(t.x, base + layer.off * s, t.z);
       scl.set(layer.w * s * srange(0.86, 1.1), layer.h * s, layer.w * s * srange(0.86, 1.1));
@@ -1804,12 +1822,6 @@ function buildPines(textures) {
       crowns[li].setMatrixAt(i, m);
       crowns[li].setColorAt(i, color);
     });
-    // Snow-laden crown cap resting on the upper tiers.
-    pos.set(t.x, base + 3.84 * s, t.z);
-    const capW = 0.56 * s * srange(0.9, 1.08);
-    scl.set(capW, 1.3 * s, capW);
-    m.compose(pos, q, scl);
-    snowCaps.setMatrixAt(i, m);
   });
   trunks.castShadow = true;
   trunks.receiveShadow = true;
@@ -1824,16 +1836,11 @@ function buildPines(textures) {
     c.computeBoundingSphere();
     scene.add(c);
   });
-  snowCaps.castShadow = true;
-  snowCaps.receiveShadow = false;
-  snowCaps.instanceMatrix.needsUpdate = true;
-  snowCaps.computeBoundingSphere();
-  scene.add(snowCaps);
 }
 
 /**
  * 4 — Ambient occlusion under the pines: a soft sky-occlusion blob projected
- * onto the snow beneath each canopy, offset and stretched away from the sun.
+ * onto the forest floor beneath each canopy, offset and stretched away from the sun.
  * The mesh follows groundY on a small grid so it never clips into drifts.
  */
 function buildTreeAmbientOcclusion() {
@@ -1911,9 +1918,9 @@ function scatterModels(models) {
       for (let n = 0; n < per; n++) {
         let spot = null;
         for (let k = 0; k < 44; k++) {
-          const [cx, cz, spread] = cfg.zone || [0, -32, 95];
-          const x = clamp(cx + srange(-spread, spread), -70, 70);
-          const z = clamp(cz + srange(-spread, spread), -103, 39);
+          const [cx, cz, spreadX, spreadZ] = cfg.zone || [TERRAIN_CX, TERRAIN_CZ, TERRAIN_W / 2 - 12, TERRAIN_D / 2 - 12];
+          const x = clamp(cx + srange(-spreadX, spreadX), TERRAIN.minX + 6, TERRAIN.maxX - 6);
+          const z = clamp(cz + srange(-spreadZ, spreadZ || spreadX), TERRAIN.minZ + 6, TERRAIN.maxZ - 6);
           if (cfg.ok(x, z)) {
             spot = { x, z };
             break;
@@ -1944,7 +1951,7 @@ function scatterModels(models) {
 
   // High-detail hero boulders (limited count keeps triangle budget sane)
   scatter(models.boulder, {
-    count: 5,
+    count: 8,
     lite: false,
     minScale: 1.5,
     maxScale: 2.9,
@@ -1954,7 +1961,7 @@ function scatterModels(models) {
     syMax: 1.08,
     castShadow: true,
     receiveShadow: true,
-    ok: (x, z) => trailDist(x, z) > 5.4 && bogWet(x, z) < 0.22 && !nearStartOrScout(x, z, 9, 6) && isFree(x, z, 3.2),
+    ok: (x, z) => trailDist(x, z) > 5.4 && bogWet(x, z) < 0.22 && !nearStartOrScout(x, z, 9, 6) && !nearCabin(x, z, 2) && isFree(x, z, 3.2),
     reserve: (s) => s * 1.35,
     collide: true,
     colliderType: 'boulder'
@@ -1962,7 +1969,7 @@ function scatterModels(models) {
   // Mossy rock clusters
   scatter(models.rockSet, {
     maxVariants: 6,
-    count: 3,
+    count: 6,
     minScale: 0.8,
     maxScale: 1.85,
     sink: 0.16,
@@ -1971,13 +1978,13 @@ function scatterModels(models) {
     syMax: 1.1,
     castShadow: true,
     receiveShadow: true,
-    ok: (x, z) => trailDist(x, z) > 3.9 && bogWet(x, z) < 0.34 && !nearStartOrScout(x, z, 6.5, 4.5) && isFree(x, z, 1.35),
+    ok: (x, z) => trailDist(x, z) > 3.9 && bogWet(x, z) < 0.34 && !nearStartOrScout(x, z, 6.5, 4.5) && !nearCabin(x, z, 0.5) && isFree(x, z, 1.35),
     reserve: (s) => s * 1.05,
     collide: true
   });
   // Small scattered stones
   scatter(models.rock, {
-    count: 10,
+    count: 22,
     minScale: 0.42,
     maxScale: 1.05,
     sink: 0.2,
@@ -1994,7 +2001,7 @@ function scatterModels(models) {
   scatter(models.stump, {
     maxVariants: 2,
     liteVariants: 1,
-    count: 4,
+    count: 8,
     minScale: 1.0,
     maxScale: 1.75,
     sink: 0.08,
@@ -2003,14 +2010,14 @@ function scatterModels(models) {
     syMax: 1.1,
     castShadow: true,
     receiveShadow: true,
-    ok: (x, z) => trailDist(x, z) > 4.3 && bogWet(x, z) < 0.3 && !nearStartOrScout(x, z, 8, 5) && isFree(x, z, 1.3),
+    ok: (x, z) => trailDist(x, z) > 4.3 && bogWet(x, z) < 0.3 && !nearStartOrScout(x, z, 8, 5) && !nearCabin(x, z, 0.5) && isFree(x, z, 1.3),
     reserve: (s) => s * 1.05,
     collide: true,
     colliderType: 'stump'
   });
   // Fallen dead trunks
   scatter(models.trunk, {
-    count: 4,
+    count: 6,
     lite: false,
     minScale: 2.1,
     maxScale: 3.4,
@@ -2020,21 +2027,61 @@ function scatterModels(models) {
     syMax: 1.05,
     castShadow: true,
     receiveShadow: true,
-    ok: (x, z) => trailDist(x, z) > 6.2 && bogWet(x, z) < 0.36 && !nearStartOrScout(x, z, 10, 6) && isFree(x, z, 2.1),
+    ok: (x, z) => trailDist(x, z) > 6.2 && bogWet(x, z) < 0.36 && !nearStartOrScout(x, z, 10, 6) && !nearCabin(x, z, 2) && isFree(x, z, 2.1),
     reserve: (s) => s * 0.62,
     collide: true,
     colliderType: 'trunk'
   });
-  // Winter world: summer shrubs, ferns, grass and moss stay buried under the snowpack.
+
+  // Summer forest floor: ferns, shrubs and moss cushions from Poly Haven.
+  scatter(models.fern, {
+    maxVariants: 3,
+    count: 3,
+    minScale: 0.85,
+    maxScale: 1.9,
+    sink: 0.03,
+    tilt: 0.2,
+    syMin: 0.8,
+    syMax: 1.15,
+    receiveShadow: true,
+    ok: (x, z) => trailDist(x, z) > 3.2 && bogWet(x, z) < 0.26 && !nearStartOrScout(x, z, 4, 3) && isFree(x, z, 0.6),
+    reserve: (s) => s * 0.45
+  });
+  scatter(models.shrub, {
+    maxVariants: 3,
+    count: 2,
+    minScale: 0.9,
+    maxScale: 1.8,
+    sink: 0.05,
+    tilt: 0.15,
+    syMin: 0.8,
+    syMax: 1.12,
+    receiveShadow: true,
+    ok: (x, z) => trailDist(x, z) > 3.8 && bogWet(x, z) < 0.32 && !nearStartOrScout(x, z, 5, 3.5) && !nearCabin(x, z, 0.2) && isFree(x, z, 0.9),
+    reserve: (s) => s * 0.75
+  });
+  scatter(models.moss, {
+    maxVariants: 2,
+    count: 3,
+    minScale: 0.6,
+    maxScale: 1.4,
+    sink: 0.04,
+    tilt: 0.1,
+    syMin: 0.7,
+    syMax: 1.0,
+    receiveShadow: true,
+    ok: (x, z) => trailDist(x, z) > 3.4 && bogWet(x, z) < 0.45 && !nearStartOrScout(x, z, 4, 3),
+    reserve: (s) => s * 0.5
+  });
 
   // Procedural fallback rocks when no rock GLBs are available
   if (!models.boulder && !models.rock && !models.rockSet) {
     const rockGeo = new THREE.DodecahedronGeometry(0.55, 0);
     const rockMat = new THREE.MeshStandardMaterial({ color: '#77786b', roughness: 0.9 });
-    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, 48);
-    for (let i = 0; i < 48; i++) {
-      const x = srange(-68, 68);
-      const z = srange(-100, 36);
+    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, 64);
+    for (let i = 0; i < 64; i++) {
+      const x = srange(TERRAIN.minX + 8, TERRAIN.maxX - 8);
+      const z = srange(TERRAIN.minZ + 8, TERRAIN.maxZ - 8);
       const s = srange(0.5, 1.8);
       dummy.position.set(x, groundY(x, z) + s * 0.35, z);
       dummy.rotation.set(srange(0, 1), srange(0, 6.28), srange(0, 1));
@@ -2047,15 +2094,384 @@ function scatterModels(models) {
   }
 }
 
+/**
+ * Sketchfab low-poly grass clumps instanced in meadow patches across the forest
+ * floor. Alpha-tested, single draw call, no shadow casting to keep mobile fast.
+ */
+function buildMeadowGrass(scenery) {
+  const tmpl = scenery?.grass;
+  if (!tmpl?.geometry) return;
+  const count = lowPower ? 110 : isTouch ? 340 : 600;
+  const mesh = new THREE.InstancedMesh(tmpl.geometry, tmpl.material, count);
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const pos = new THREE.Vector3();
+  const scl = new THREE.Vector3();
+  const yAxis = new THREE.Vector3(0, 1, 0);
+  const col = new THREE.Color();
+  let placed = 0;
+  let guard = 0;
+  while (placed < count && guard < count * 70) {
+    guard++;
+    const px = srange(TERRAIN.minX + 6, TERRAIN.maxX - 6);
+    const pz = srange(TERRAIN.minZ + 6, TERRAIN.maxZ - 6);
+    // Patchy meadow distribution: sunlit clearings + verges, sparse deep forest.
+    const patch =
+      Math.sin(px * 0.11 + 0.4) * Math.cos(pz * 0.09 - 0.7) +
+      0.45 * Math.sin(px * 0.27 - pz * 0.21);
+    if (patch < -0.08) continue;
+    if (trailDist(px, pz) < 3.1) continue;
+    if (bogWet(px, pz) > 0.16) continue;
+    if (nearStartOrScout(px, pz, 3.6, 3.4)) continue;
+    if (CABIN_SITES.some((c) => Math.hypot(px - c.x, pz - c.z) < 3.4 * c.scale)) continue;
+    const sc = srange(0.52, 1.25) * (0.78 + Math.max(0, patch) * 0.45);
+    q.setFromAxisAngle(yAxis, srange(0, Math.PI * 2));
+    pos.set(px, groundY(px, pz) - 0.03, pz);
+    scl.set(sc, sc * srange(0.85, 1.3), sc);
+    m.compose(pos, q, scl);
+    mesh.setMatrixAt(placed, m);
+    col.setHSL(0.235 + srange(-0.025, 0.045), 0.42, 0.7 + srange(-0.08, 0.1));
+    mesh.setColorAt(placed, col);
+    placed++;
+  }
+  mesh.count = placed;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.computeBoundingSphere();
+  scene.add(mesh);
+}
+
+/** Small primitive ranger cabin used only if the Sketchfab cabin GLB fails. */
+function createFallbackCabin() {
+  const g = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: '#5d3d24', roughness: 0.9 });
+  const roof = new THREE.MeshStandardMaterial({ color: '#33261c', roughness: 0.85 });
+  const glow = new THREE.MeshStandardMaterial({ color: '#ffcf8a', emissive: '#ffb45e', emissiveIntensity: 1.8, roughness: 0.4 });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(5.4, 2.7, 4.2), wood);
+  base.position.y = 1.35;
+  base.castShadow = true;
+  base.receiveShadow = true;
+  g.add(base);
+  const roofL = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.22, 4.9), roof);
+  roofL.position.set(-1.4, 3.3, 0);
+  roofL.rotation.z = 0.62;
+  roofL.castShadow = true;
+  g.add(roofL);
+  const roofR = roofL.clone();
+  roofR.position.x = 1.4;
+  roofR.rotation.z = -0.62;
+  g.add(roofR);
+  const win = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.8), glow);
+  win.position.set(0, 1.7, 2.11);
+  g.add(win);
+  const door = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.8), roof);
+  door.position.set(1.6, 0.9, 2.11);
+  g.add(door);
+  return g;
+}
+
+/**
+ * Ranger cabins & lived-in campsites: Sketchfab log cabin models on stone
+ * plinths with lit windows, fireplace flicker, campfires, smoke, benches and
+ * stacked firewood. Adds warm pools of light across the forest evening.
+ */
+function buildCabins(scenery) {
+  const source = scenery?.cabin || null;
+  const sites = lowPower ? CABIN_SITES.slice(0, 2) : CABIN_SITES;
+  const stoneMat = new THREE.MeshStandardMaterial({ color: '#6f6a5e', roughness: 0.95 });
+  const logMat = new THREE.MeshStandardMaterial({ color: '#5b3f27', roughness: 0.92 });
+  const emberMat = new THREE.MeshStandardMaterial({
+    color: '#ff8a3d',
+    emissive: '#ff6a1f',
+    emissiveIntensity: 2.6,
+    roughness: 0.6
+  });
+  const glowTex = new THREE.CanvasTexture(createGlowDotCanvas(64));
+  glowTex.colorSpace = THREE.SRGBColorSpace;
+  const smokeTex = new THREE.CanvasTexture(createSoftPuffCanvas(64));
+  smokeTex.colorSpace = THREE.SRGBColorSpace;
+
+  sites.forEach((site, idx) => {
+    const group = new THREE.Group();
+    const gy = groundY(site.x, site.z);
+    group.position.set(site.x, gy - 0.1, site.z);
+    group.rotation.y = site.rot;
+    group.scale.setScalar(site.scale);
+
+    // Stone plinth so the cabin sits cleanly on the gently rolling ground.
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(6.1, 0.5, 4.9), stoneMat);
+    plinth.position.y = -0.08;
+    plinth.receiveShadow = true;
+    group.add(plinth);
+
+    let cabin;
+    if (source) {
+      cabin = source.clone(true);
+      cabin.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = !lowPower;
+        o.receiveShadow = true;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          mat.envMapIntensity = 0.55;
+          if (mat.name === 'LC_Window_Glass') {
+            mat.emissiveIntensity = 2.1;
+          }
+        }
+      });
+    } else {
+      cabin = createFallbackCabin();
+    }
+    group.add(cabin);
+
+    // --- Campfire pit, log bench and stacked firewood in the yard ---
+    const fireLocal = new THREE.Vector3(4.3, 0, 2.7);
+    const firePit = new THREE.Group();
+    firePit.position.copy(fireLocal);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.3;
+      const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.17 + (i % 3) * 0.025, 0), stoneMat);
+      stone.position.set(Math.cos(a) * 0.55, 0.08, Math.sin(a) * 0.55);
+      stone.rotation.set(i * 0.4, i * 0.9, 0);
+      stone.scale.y = 0.72;
+      firePit.add(stone);
+    }
+    for (let i = 0; i < 3; i++) {
+      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.82, 6), logMat);
+      log.position.set(0, 0.12, 0);
+      log.rotation.set(Math.PI * 0.44, (i / 3) * Math.PI, 0.2 * i);
+      firePit.add(log);
+    }
+    const embers = new THREE.Mesh(new THREE.SphereGeometry(0.2, 7, 5), emberMat);
+    embers.position.y = 0.07;
+    embers.scale.y = 0.45;
+    firePit.add(embers);
+    const glowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: '#ff9a4a',
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false
+    });
+    const flame = new THREE.Sprite(glowMat);
+    flame.position.set(0, 0.45, 0);
+    flame.scale.set(1.5, 1.15, 1);
+    firePit.add(flame);
+    group.add(firePit);
+
+    const bench = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 2.0, 8), logMat);
+    bench.rotation.set(0, 0.5, Math.PI / 2);
+    bench.position.set(3.35, 0.16, 2.35);
+    bench.castShadow = !lowPower;
+    group.add(bench);
+
+    const woodpile = new THREE.Group();
+    woodpile.position.set(-3.65, 0, 2.0);
+    woodpile.rotation.y = 0.35;
+    for (let row = 0; row < 3; row++) {
+      for (let c = 0; c < 4 - row; c++) {
+        const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.15, 6), logMat);
+        stick.rotation.z = Math.PI / 2;
+        stick.position.set(0, 0.12 + row * 0.2, (c - (3 - row) / 2) * 0.23);
+        stick.castShadow = !lowPower && idx < 2;
+        woodpile.add(stick);
+      }
+    }
+    group.add(woodpile);
+
+    scene.add(group);
+    group.updateMatrixWorld(true);
+    CABIN_OCCUPANCY.push({ x: site.x, z: site.z, r: 4.9 * site.scale });
+
+    // Solid collision footprint (two circles cover the log walls).
+    const c = Math.cos(site.rot);
+    const s = Math.sin(site.rot);
+    for (const lx of [-1.35, 1.35]) {
+      colliders.push({ x: site.x + lx * site.scale * c, z: site.z - lx * site.scale * s, r: 2.15 * site.scale, type: 'cabin' });
+    }
+
+    // Warm point lights: window spill + fire flicker.
+    if (!lowPower) {
+      const winPos = group.localToWorld(new THREE.Vector3(2.3, 1.7, 1.7));
+      const winLight = new THREE.PointLight('#ffb057', 14, 15, 2);
+      winLight.position.copy(winPos);
+      scene.add(winLight);
+      flickerLights.push({ light: winLight, base: 14, amp: 0.12, phase: idx * 1.7, speed: 1.4 });
+
+      const firePos = group.localToWorld(fireLocal.clone().setY(0.6));
+      const fireLight = new THREE.PointLight('#ff8f43', 26, 19, 2);
+      fireLight.position.copy(firePos);
+      scene.add(fireLight);
+      flickerLights.push({ light: fireLight, base: 26, amp: 0.28, phase: idx * 2.3 + 0.8, speed: 5.5 });
+      // Smoke column from the campfire.
+      for (let k = 0; k < 4; k++) {
+        const mat = new THREE.SpriteMaterial({
+          map: smokeTex,
+          color: '#b9b2a4',
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          fog: true
+        });
+        const sp = new THREE.Sprite(mat);
+        sp.position.copy(firePos);
+        sp.visible = false;
+        scene.add(sp);
+        smokePuffs.push({
+          sprite: sp,
+          mat,
+          x: firePos.x,
+          y: firePos.y,
+          z: firePos.z,
+          offset: k / 4 + idx * 0.17,
+          speed: 0.16 + k * 0.012,
+          size: 1.25 + (k % 2) * 0.45,
+          drift: 0.35 + (k % 3) * 0.12
+        });
+      }
+    }
+  });
+}
+
+/**
+ * Low-poly forest crew / campers built from primitives. They give the map a
+ * lived-in feel: a stranded driver waving beside the scout, warm-visibility
+ * rangers patrolling the trail and campers hanging around the cabins.
+ */
+function buildNPCs() {
+  const skin = new THREE.MeshStandardMaterial({ color: '#d9a37c', roughness: 0.85 });
+  const dark = new THREE.MeshStandardMaterial({ color: '#2c343b', roughness: 0.9 });
+  const boots = new THREE.MeshStandardMaterial({ color: '#29221b', roughness: 0.95 });
+  const vests = {
+    hiVis: new THREE.MeshStandardMaterial({ color: '#e8e04a', roughness: 0.75, emissive: '#57501a', emissiveIntensity: 0.28 }),
+    ranger: new THREE.MeshStandardMaterial({ color: '#486b45', roughness: 0.9 }),
+    camper: new THREE.MeshStandardMaterial({ color: '#b85a35', roughness: 0.9 }),
+    blue: new THREE.MeshStandardMaterial({ color: '#3d5f86', roughness: 0.9 })
+  };
+  const hatMat = new THREE.MeshStandardMaterial({ color: '#4a3a26', roughness: 0.9 });
+  const hatHi = new THREE.MeshStandardMaterial({ color: '#e8e04a', roughness: 0.8 });
+
+  const legGeo = new THREE.CylinderGeometry(0.085, 0.075, 0.78, 6);
+  legGeo.translate(0, 0.39, 0);
+  const bootGeo = new THREE.BoxGeometry(0.15, 0.12, 0.28);
+  const torsoGeo = new THREE.CylinderGeometry(0.23, 0.19, 0.72, 8);
+  const armGeo = new THREE.CylinderGeometry(0.06, 0.055, 0.62, 6);
+  armGeo.translate(0, -0.31, 0);
+  const headGeo = new THREE.SphereGeometry(0.155, 10, 8);
+  const hatGeo = new THREE.ConeGeometry(0.3, 0.17, 10);
+
+  function makeFigure(vestMat, hatTopMat) {
+    const g = new THREE.Group();
+    const legL = new THREE.Mesh(legGeo, dark);
+    legL.position.x = -0.11;
+    const legR = legL.clone();
+    legR.position.x = 0.11;
+    g.add(legL, legR);
+    const bootL = new THREE.Mesh(bootGeo, boots);
+    bootL.position.set(-0.11, 0.06, 0.04);
+    const bootR = bootL.clone();
+    bootR.position.x = 0.11;
+    g.add(bootL, bootR);
+    const torso = new THREE.Mesh(torsoGeo, vestMat);
+    torso.position.y = 1.1;
+    g.add(torso);
+    const head = new THREE.Mesh(headGeo, skin);
+    head.position.y = 1.62;
+    g.add(head);
+    const hat = new THREE.Mesh(hatGeo, hatTopMat || hatMat);
+    hat.position.y = 1.78;
+    g.add(hat);
+    const armL = new THREE.Mesh(armGeo, vestMat);
+    armL.position.set(-0.29, 1.4, 0);
+    armL.rotation.z = -0.12;
+    const armR = new THREE.Mesh(armGeo, vestMat);
+    armR.position.set(0.29, 1.4, 0);
+    armR.rotation.z = 0.12;
+    g.add(armL, armR);
+    g.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = !lowPower;
+        o.receiveShadow = false;
+      }
+    });
+    g.scale.setScalar(0.98);
+    return { group: g, legL, legR, armL, armR, torso, head };
+  }
+
+  function addActor(cfg) {
+    const fig = makeFigure(vests[cfg.vest] || vests.hiVis, cfg.hat === 'hiVis' ? hatHi : hatMat);
+    fig.group.position.set(cfg.x, groundY(cfg.x, cfg.z), cfg.z);
+    fig.group.rotation.y = cfg.yaw || 0;
+    scene.add(fig.group);
+    npcActors.push({ ...fig, ...cfg, phase: cfg.phase || Math.random() * 6.28 });
+  }
+
+  // Stranded driver beside the bogged scout, waving for help.
+  const sx = SCOUT_START.x + 3.4;
+  const sz = SCOUT_START.z + 2.6;
+  addActor({ x: sx, z: sz, yaw: 2.4, vest: 'hiVis', hat: 'hiVis', kind: 'wave', phase: 0.4 });
+
+  // Campers & ranger at the cabins.
+  const sites = lowPower ? CABIN_SITES.slice(0, 2) : CABIN_SITES;
+  const camperSpots = [
+    { site: 0, lx: 3.1, lz: 3.1, vest: 'camper', kind: 'idle', yaw: 2.2 },
+    { site: 0, lx: -2.6, lz: 3.6, vest: 'blue', kind: 'idle', yaw: 3.2 },
+    { site: 1, lx: 4.6, lz: 1.8, vest: 'ranger', kind: 'idle', yaw: -1.2 },
+    { site: 2, lx: -3.4, lz: 2.7, vest: 'camper', kind: 'idle', yaw: 1.4 }
+  ];
+  for (const spot of camperSpots) {
+    if (!sites[spot.site]) continue;
+    if (lowPower && spot.site === 0 && spot.vest === 'blue') continue;
+    const site = CABIN_SITES[spot.site];
+    const c = Math.cos(site.rot);
+    const s = Math.sin(site.rot);
+    const wx = site.x + (spot.lx * c + spot.lz * s) * site.scale;
+    const wz = site.z + (-spot.lx * s + spot.lz * c) * site.scale;
+    addActor({ x: wx, z: wz, yaw: spot.yaw, vest: spot.vest, kind: spot.kind, phase: spot.lx * 1.7 });
+  }
+
+  // Hikers strolling gentle loops along the trail (skip the two furthest on lite mode).
+  const walkerDefs = [
+    { from: [-4, 44], to: [6, 20], vest: 'ranger', speed: 0.85 },
+    { from: [20, -26], to: [14, -54], vest: 'camper', speed: 0.7 },
+    { from: [-8, -82], to: [-9, -104], vest: 'blue', speed: 0.8 },
+    { from: [22, -122], to: [46, -134], vest: 'hiVis', speed: 0.9 }
+  ];
+  walkerDefs.forEach((w, i) => {
+    if (lowPower && i > 0) return;
+    if (isTouch && i > 2) return;
+    const mid = [(w.from[0] + w.to[0]) / 2, (w.from[1] + w.to[1]) / 2];
+    addActor({
+      x: mid[0],
+      z: mid[1],
+      yaw: 0,
+      vest: w.vest,
+      kind: 'walk',
+      from: w.from,
+      to: w.to,
+      speed: w.speed,
+      t: (i * 0.37) % 1,
+      dir: 1,
+      phase: i * 1.9
+    });
+  });
+}
+
 /* ————————————————————————————————————————————————————————————————
    10 — Volumetric headlights: additive light-shaft cones with soft silhouette
-   falloff + drifting snow-dust noise, paired with warm emissive lamps, glow
-   sprites and real SpotLights that pool warm light on the snow ahead.
+   falloff + drifting dust-mote noise, paired with warm emissive lamps, glow
+   sprites and real SpotLights that pool warm light through the forest ahead.
 ———————————————————————————————————————————————————————————————— */
 const headlightBeamUniforms = {
   uColor: { value: new THREE.Color('#ffc26c') },
   uTime: { value: 0 },
-  uIntensity: { value: 1.15 },
+  uIntensity: { value: 0.55 },
   uLength: { value: 13.5 }
 };
 
@@ -2122,7 +2538,7 @@ function addHeadlights(vehicle, opts) {
     map: headlightGlowTexture,
     color: '#ffe3ad',
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.42,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     fog: false
@@ -2136,7 +2552,7 @@ function addHeadlights(vehicle, opts) {
 
     const halo = new THREE.Sprite(haloMat);
     halo.position.set(lx, lensY, lensZ - 0.04);
-    halo.scale.setScalar(0.78);
+    halo.scale.setScalar(0.52);
     halo.renderOrder = 7;
     vehicle.add(halo);
 
@@ -2162,13 +2578,14 @@ function addHeadlights(vehicle, opts) {
 ———————————————————————————————————————————————————————————————— */
 
 function buildMountains() {
+  // Layered blue-green forested ridges fading into the hazy golden horizon.
   const layers = [
-    { radius: 150, base: -7, maxH: 34, low: '#3d4d66', high: '#8296b3', snow: 0.50, seg: 96, seed: 2.3 },
-    { radius: 212, base: -9, maxH: 62, low: '#4e6282', high: '#aebfd6', snow: 0.42, seg: 112, seed: 5.1 },
-    { radius: 276, base: -12, maxH: 92, low: '#6f84a3', high: '#cfdbeb', snow: 0.34, seg: 128, seed: 8.4 }
+    { radius: 185, base: -10, maxH: 42, low: '#33492f', high: '#69805b', seg: 96, seed: 2.3 },
+    { radius: 258, base: -14, maxH: 78, low: '#415a44', high: '#849a7e', seg: 112, seed: 5.1 },
+    { radius: 338, base: -18, maxH: 116, low: '#5c7462', high: '#a6b6a2', seg: 128, seed: 8.4 }
   ];
-  const snowColor = new THREE.Color('#eef3fb');
   const tmp = new THREE.Color();
+  const warm = new THREE.Color('#c2ad7e');
   for (const L of layers) {
     const cLow = new THREE.Color(L.low);
     const cHigh = new THREE.Color(L.high);
@@ -2190,8 +2607,9 @@ function buildMountains() {
       positions.push(x, L.base, z, x * 0.97, L.base + h, z * 0.97);
       tmp.copy(cLow).lerp(cHigh, clamp(h / L.maxH, 0, 1));
       colors.push(tmp.r, tmp.g, tmp.b);
-      const snowK = smoothstep(L.snow, L.snow + 0.22, h / L.maxH);
-      tmp.copy(cLow).lerp(cHigh, clamp(h / L.maxH + 0.22, 0, 1)).lerp(snowColor, snowK * 0.88);
+      // Sun-facing ridge crest catches warm light.
+      const sunK = clamp(0.5 + 0.5 * Math.cos(a - 2.6), 0, 1);
+      tmp.copy(cLow).lerp(cHigh, clamp(h / L.maxH + 0.22, 0, 1)).lerp(warm, sunK * 0.16);
       colors.push(tmp.r, tmp.g, tmp.b);
       if (i < L.seg) {
         const k = i * 2;
@@ -2213,40 +2631,52 @@ function buildMountains() {
 function buildWorld(assets) {
   const T = assets.textures || {};
   const M = assets.models || {};
+  const SC = assets.scenery || {};
 
   // Layout the forest first so the terrain can bake canopy ambient occlusion.
   scatterSeed = 9173;
   treePositions = generateTreePositions();
-  snowSssUniforms.uSSSSunDir.value.copy(sun.position).normalize();
-  snowSssUniforms.uSSSColor.value.copy(sun.color);
 
   // Sky & image-based lighting (HDRI graded to golden-hour evening in assets.js)
   if (assets.sky?.hdr && assets.sky?.envMap) {
     scene.background = assets.sky.hdr;
     scene.environment = assets.sky.envMap;
-    scene.environmentIntensity = 0.52;
-    scene.backgroundIntensity = 1.05;
+    scene.environmentIntensity = 0.62;
+    scene.backgroundIntensity = 1.0;
     scene.backgroundRotation = new THREE.Euler(0, 2.35, 0);
     scene.environmentRotation = new THREE.Euler(0, 2.35, 0);
-    scene.fog.color.set('#8d8fb2');
+    scene.fog.color.set('#c4b592');
   } else {
-    scene.background = new THREE.Color('#66759c');
-    scene.fog.color.set('#8a8fb0');
+    scene.background = new THREE.Color('#9db2b4');
+    scene.fog.color.set('#c4b592');
   }
 
   buildMountains();
 
-  // 1 — Procedural snow texture: fBm drifts, wind streaks and crystal glints on a tileable canvas.
-  const snowTex = new THREE.CanvasTexture(createSnowAlbedoCanvas(lowPower ? 256 : 512));
-  snowTex.colorSpace = THREE.SRGBColorSpace;
-  snowTex.wrapS = snowTex.wrapT = THREE.RepeatWrapping;
-  snowTex.anisotropy = Math.min(lowPower ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
+  // --- Ground materials: Poly Haven forest floor with procedural fallbacks ---
+  const aniso = Math.min(lowPower ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
+  let groundDiff = T.groundDiff;
+  let groundNormal = T.groundNormal;
+  let groundRough = T.groundRough;
+  if (!groundDiff || !groundRough) {
+    const fallbackAlbedo = new THREE.CanvasTexture(createForestFloorCanvas(lowPower ? 256 : 512));
+    fallbackAlbedo.colorSpace = THREE.SRGBColorSpace;
+    fallbackAlbedo.wrapS = fallbackAlbedo.wrapT = THREE.RepeatWrapping;
+    fallbackAlbedo.anisotropy = aniso;
+    const fallbackRough = new THREE.CanvasTexture(createGroundRoughnessCanvas(lowPower ? 256 : 512));
+    fallbackRough.colorSpace = THREE.NoColorSpace;
+    fallbackRough.wrapS = fallbackRough.wrapT = THREE.RepeatWrapping;
+    fallbackRough.anisotropy = aniso;
+    groundDiff = groundDiff || fallbackAlbedo;
+    groundRough = groundRough || fallbackRough;
+  }
 
-  // Terrain
-  const segX = lowPower ? 68 : 120;
-  const segZ = lowPower ? 92 : 156;
-  const terrainGeo = new THREE.PlaneGeometry(150, 220, segX, segZ);
+  // Terrain — a 230 × 260 m rolling forest basin.
+  const segX = lowPower ? 76 : 136;
+  const segZ = lowPower ? 88 : 156;
+  const terrainGeo = new THREE.PlaneGeometry(TERRAIN_W, TERRAIN_D, segX, segZ);
   terrainGeo.rotateX(-Math.PI / 2);
+  terrainGeo.translate(TERRAIN_CX, 0, TERRAIN_CZ);
   const tPos = terrainGeo.attributes.position;
   const vColors = new Float32Array(tPos.count * 3);
   for (let i = 0; i < tPos.count; i++) {
@@ -2255,20 +2685,22 @@ function buildWorld(assets) {
     tPos.setY(i, groundY(x, z));
     const bw = bogWet(x, z);
     const tf = trailFactor(x, z);
-    const variation = 0.9 + 0.07 * Math.sin(x * 0.23) * Math.cos(z * 0.19) + 0.04 * Math.sin((x + z) * 0.51);
-    let r = variation * 0.955;
-    let g = variation * 0.975;
-    let b = variation;
-    // Trampled trail snow: slightly denser and greyer than untouched drifts
-    const tl = tf * 0.6;
-    r = lerp(r, 0.84, tl);
-    g = lerp(g, 0.89, tl);
-    b = lerp(b, 0.96, tl);
-    // Wind-scoured blue ice in the tarn basin
-    const bm = clamp((bw - 0.12) / 0.82, 0, 1);
-    r = lerp(r, 0.64, bm * 0.8);
-    g = lerp(g, 0.76, bm * 0.8);
-    b = lerp(b, 0.92, bm * 0.8);
+    const variation = 0.92 + 0.07 * Math.sin(x * 0.23) * Math.cos(z * 0.19) + 0.04 * Math.sin((x + z) * 0.51);
+    // Mossy green clearings vs. sun-dried earth.
+    const green = 0.5 + 0.5 * Math.sin(x * 0.045 + 1.3) * Math.cos(z * 0.05 - 0.4);
+    let r = variation * lerp(1.02, 0.8, green);
+    let g = variation * lerp(0.96, 1.04, green);
+    let b = variation * lerp(0.82, 0.72, green);
+    // Worn trail ribbon scuffs the ground toward sandy grit.
+    const tl = tf * 0.55;
+    r = lerp(r, 1.04, tl);
+    g = lerp(g, 0.95, tl);
+    b = lerp(b, 0.82, tl);
+    // Dark organic mud / wet clay around the bog basin.
+    const bm = clamp((bw - 0.1) / 0.82, 0, 1);
+    r = lerp(r, 0.58, bm * 0.86);
+    g = lerp(g, 0.52, bm * 0.86);
+    b = lerp(b, 0.43, bm * 0.86);
     // 4 — Baked canopy ambient occlusion in the terrain vertex colours.
     let ao = 1;
     for (let ti = 0; ti < treePositions.length; ti++) {
@@ -2286,21 +2718,17 @@ function buildWorld(assets) {
   }
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(vColors, 3));
   terrainGeo.computeVertexNormals();
-  // 3 — Roughness map: powder stays matte while wind-glazed lanes catch the sky.
-  const snowRoughCanvas = createSnowRoughnessCanvas(lowPower ? 256 : 512);
-  const snowRoughTex = new THREE.CanvasTexture(snowRoughCanvas);
-  snowRoughTex.colorSpace = THREE.NoColorSpace;
-  snowRoughTex.wrapS = snowRoughTex.wrapT = THREE.RepeatWrapping;
-  snowRoughTex.anisotropy = snowTex.anisotropy;
-  const terrainMat = applySnowSSS(new THREE.MeshStandardMaterial({
-    map: tiled(snowTex, 13, 19),
-    roughnessMap: tiled(snowRoughTex, 13, 19),
+  const terrainMat = new THREE.MeshStandardMaterial({
+    map: tiled(groundDiff, 22, 26),
+    normalMap: groundNormal ? tiled(groundNormal, 22, 26) : null,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: tiled(groundRough, 22, 26),
     roughness: 1.0,
     metalness: 0.0,
     vertexColors: true,
     color: new THREE.Color('#ffffff'),
-    envMapIntensity: 0.5
-  }), 0.92);
+    envMapIntensity: 0.42
+  });
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.receiveShadow = true;
   scene.add(terrain);
@@ -2309,23 +2737,23 @@ function buildWorld(assets) {
   paintMudBase();
   mudTexture = new THREE.CanvasTexture(mudCanvas);
   mudTexture.colorSpace = THREE.SRGBColorSpace;
-  mudTexture.anisotropy = Math.min(lowPower ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
+  mudTexture.anisotropy = aniso;
   mudTexture.wrapS = mudTexture.wrapT = THREE.ClampToEdgeWrapping;
   mudTextureObj = mudTexture;
   rutNormalTexture = new THREE.CanvasTexture(rutNormalCanvas);
   rutNormalTexture.colorSpace = THREE.NoColorSpace;
   rutNormalTexture.wrapS = rutNormalTexture.wrapT = THREE.ClampToEdgeWrapping;
-  rutNormalTexture.anisotropy = mudTexture.anisotropy;
+  rutNormalTexture.anisotropy = aniso;
   rutNormalFinished = false;
   updateRutNormalTexture();
   rutRoughTexture = new THREE.CanvasTexture(rutRoughCanvas);
   rutRoughTexture.colorSpace = THREE.NoColorSpace;
   rutRoughTexture.wrapS = rutRoughTexture.wrapT = THREE.ClampToEdgeWrapping;
-  rutRoughTexture.anisotropy = mudTexture.anisotropy;
+  rutRoughTexture.anisotropy = aniso;
   const mudOverlayMat = new THREE.MeshStandardMaterial({
     map: mudTexture,
     normalMap: rutNormalTexture,
-    normalScale: new THREE.Vector2(1.75, 1.75),
+    normalScale: new THREE.Vector2(1.45, 1.45),
     roughnessMap: rutRoughTexture,
     transparent: true,
     roughness: 1.0,
@@ -2342,60 +2770,104 @@ function buildWorld(assets) {
   mudOverlay.receiveShadow = false;
   scene.add(mudOverlay);
 
-  // Packed-snow trail ribbon
-  const trailSnow = tiled(snowTex, 1, 1);
-  const trailMat = applySnowSSS(new THREE.MeshStandardMaterial({
-    map: trailSnow,
-    roughnessMap: tiled(snowRoughTex, 1, 1),
-    color: new THREE.Color('#d2deee'),
-    roughness: 0.95,
+  // Gravel / dirt trail ribbon (Poly Haven Rocky Trail textures)
+  const trailMat = new THREE.MeshStandardMaterial({
+    map: T.trailDiff ? tiled(T.trailDiff, 1, 1) : null,
+    normalMap: T.trailNormal ? tiled(T.trailNormal, 1, 1) : null,
+    roughnessMap: T.trailRough ? tiled(T.trailRough, 1, 1) : null,
+    color: T.trailDiff ? new THREE.Color('#b7a488') : new THREE.Color('#8b7658'),
+    roughness: 1.0,
     metalness: 0.0,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
-    envMapIntensity: 0.5
-  }), 0.62);
+    envMapIntensity: 0.45
+  });
   const trailMesh = new THREE.Mesh(buildTrailGeometry(), trailMat);
   trailMesh.receiveShadow = true;
   trailMesh.renderOrder = 1;
   scene.add(trailMesh);
 
-  // Frozen tarn surface: clear black ice (roughness map ~0.06) with frost drifts,
-  // upgraded to a planar mirror reflection (step 7).
-  const lakeIceSnow = tiled(snowTex, 4, 4);
-  const iceRoughTex = new THREE.CanvasTexture(createIceRoughnessCanvas(lowPower ? 256 : 512));
-  iceRoughTex.colorSpace = THREE.NoColorSpace;
-  iceRoughTex.wrapS = iceRoughTex.wrapT = THREE.RepeatWrapping;
-  iceRoughTex.anisotropy = Math.min(lowPower ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
-  const bogGeo = new THREE.CircleGeometry(15.5, lowPower ? 56 : 80);
-  const iceReflector = new Reflector(bogGeo, {
+  // Forest bog pond: murky water with travelling ripples, planar reflection
+  // and drifting algae mats (step 7).
+  const pondMaskTex = new THREE.CanvasTexture(createPondRoughnessCanvas(lowPower ? 256 : 512));
+  pondMaskTex.colorSpace = THREE.NoColorSpace;
+  pondMaskTex.wrapS = pondMaskTex.wrapT = THREE.RepeatWrapping;
+  pondMaskTex.anisotropy = aniso;
+  const bogGeo = new THREE.CircleGeometry(12.9, lowPower ? 48 : 76);
+  const bogReflector = new Reflector(bogGeo, {
     textureWidth: lowPower ? 512 : 1024,
     textureHeight: lowPower ? 512 : 1024,
     clipBias: 0.004,
-    color: '#c6d6ea',
+    color: '#7a7f58',
     multisample: lowPower ? 0 : 4,
-    shader: iceReflectionShader
+    shader: bogWaterShader
   });
-  iceReflector.rotation.x = -Math.PI / 2;
-  iceReflector.position.set(BOG.x, WATER_Y, BOG.z);
-  iceReflector.name = 'frozen-tarn-reflector';
-  const iceMat = iceReflector.material;
-  iceMat.uniforms.tMask.value = iceRoughTex;
-  iceMat.uniforms.tSnow.value = lakeIceSnow;
-  iceMat.uniforms.fogColor.value = scene.fog.color.clone();
-  iceMat.uniforms.fogDensity.value = scene.fog.density;
-  iceMat.uniforms.sunDir.value.copy(sun.position).normalize();
-  iceMat.uniforms.sunColor.value.copy(sun.color);
-  iceMat.uniforms.time.value = 0;
-  iceReflectionMat = iceMat;
-  bogMat = iceMat;
+  bogReflector.rotation.x = -Math.PI / 2;
+  bogReflector.position.set(BOG.x, WATER_Y, BOG.z);
+  bogReflector.name = 'forest-bog-reflector';
+  const waterMat = bogReflector.material;
+  waterMat.uniforms.tMask.value = pondMaskTex;
+  waterMat.uniforms.fogColor.value = scene.fog.color.clone();
+  waterMat.uniforms.fogDensity.value = scene.fog.density;
+  waterMat.uniforms.sunDir.value.copy(sun.position).normalize();
+  waterMat.uniforms.sunColor.value.copy(sun.color);
+  waterMat.uniforms.time.value = 0;
+  iceReflectionMat = waterMat;
+  bogMat = waterMat;
   bogNormal = null;
-  scene.add(iceReflector);
+  scene.add(bogReflector);
 
-  // Forest & rocks & foliage
-  buildPines(T);
+  // Forest, grass, rocks, cabins, NPCs & ambient fireflies
+  buildPines(T, SC);
   buildTreeAmbientOcclusion();
   scatterModels(M);
+  buildMeadowGrass(SC);
+  buildCabins(SC);
+  buildNPCs();
+
+  // Fireflies / warm pollen motes drifting around the bog and cabins.
+  const glowTex = new THREE.CanvasTexture(createGlowDotCanvas(32));
+  glowTex.colorSpace = THREE.SRGBColorSpace;
+  const flyCount = lowPower ? 10 : 26;
+  for (let i = 0; i < flyCount; i++) {
+    const mat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: i % 3 === 0 ? '#fff0b0' : '#d7ff8a',
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false
+    });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.setScalar(0.32 + (i % 4) * 0.09);
+    sp.visible = true;
+    scene.add(sp);
+    // Anchor half around the bog, half near the cabin sites.
+    let hx;
+    let hz;
+    if (i % 2 === 0) {
+      const a = (i * 2.399) % (Math.PI * 2);
+      const r = 4 + ((i * 3.7) % (BOG.radius + 4));
+      hx = BOG.x + Math.cos(a) * r;
+      hz = BOG.z + Math.sin(a) * r * 0.85;
+    } else {
+      const site = CABIN_SITES[i % CABIN_SITES.length];
+      hx = site.x + Math.sin(i * 1.9) * 9;
+      hz = site.z + Math.cos(i * 2.7) * 9;
+    }
+    fireflies.push({
+      sprite: sp,
+      mat,
+      x: hx,
+      z: hz,
+      y: groundY(hx, hz) + 0.9 + (i % 5) * 0.25,
+      phase: i * 1.37,
+      radius: 1.4 + (i % 3) * 0.7,
+      speed: 0.35 + (i % 4) * 0.12
+    });
+  }
 
   // Vehicles
   truck = buildTruck('#c04b30', true);
@@ -2403,8 +2875,8 @@ function buildWorld(assets) {
   scene.add(truck, scout);
 
   // 10 — Headlights: roost rig throws long warm beams; the stranded scout idles on low beams.
-  addHeadlights(truck, { lensX: 0.82, lensY: 1.08, lensZ: -2.34, beamLen: 13.5, beamR: 1.55, spotIntensity: 125 });
-  addHeadlights(scout, { lensX: 0.62, lensY: 1.0, lensZ: -2.3, beamLen: 11, beamR: 1.35, spotIntensity: 78 });
+  addHeadlights(truck, { lensX: 0.82, lensY: 1.08, lensZ: -2.34, beamLen: 13.5, beamR: 1.45, spotIntensity: 92 });
+  addHeadlights(scout, { lensX: 0.62, lensY: 1.0, lensZ: -2.3, beamLen: 11, beamR: 1.3, spotIntensity: 58 });
 
   // In-world recovery beacon floating above the stranded scout
   const beaconMat = new THREE.MeshBasicMaterial({
@@ -2438,15 +2910,15 @@ function buildWorld(assets) {
   scene.add(beaconGroup);
   beacon = { group: beaconGroup, diamond: beaconDiamond, ring: beaconRing, mat: beaconMat, beamMat: beaconBeamMat };
 
-  // 9 — Instanced snow spray kicked up by the tyres (powder roost + ice chips)
+  // 9 — Instanced mud clods flung up by the tyres (roost + bog splash)
   const maxMud = lowPower ? 150 : 340;
   const mudGeo = new THREE.IcosahedronGeometry(1, 1);
   const mudBallMat = new THREE.MeshStandardMaterial({
-    color: '#f4f8ff',
-    roughness: 0.92,
+    color: '#5a3f26',
+    roughness: 0.72,
     metalness: 0.0,
-    emissive: '#9db7dc',
-    emissiveIntensity: 0.22,
+    emissive: '#241609',
+    emissiveIntensity: 0.18,
     envMapIntensity: 0.55,
     flatShading: true
   });
@@ -2475,14 +2947,14 @@ function buildWorld(assets) {
   mudParticles.instanceMatrix.needsUpdate = true;
   scene.add(mudParticles);
 
-  // 9 — Soft billboard puffs of airborne snow dust behind the roost.
+  // 9 — Soft billboard puffs of airborne dust behind spinning tyres.
   const puffTex = new THREE.CanvasTexture(createSoftPuffCanvas(64));
   puffTex.colorSpace = THREE.SRGBColorSpace;
   const mistCount = lowPower ? 20 : 36;
   for (let i = 0; i < mistCount; i++) {
     const mat = new THREE.SpriteMaterial({
       map: puffTex,
-      color: '#eef5ff',
+      color: '#c9b290',
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -2492,7 +2964,7 @@ function buildWorld(assets) {
     sprite.visible = false;
     sprite.renderOrder = 4;
     scene.add(sprite);
-    snowMist.push({ sprite, mat, active: false, life: 0, maxLife: 0.7, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 1 });
+    dustMist.push({ sprite, mat, active: false, life: 0, maxLife: 0.7, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 1 });
   }
 
   // Water ripple rings
@@ -2500,7 +2972,7 @@ function buildWorld(assets) {
   rippleGeo.rotateX(-Math.PI / 2);
   for (let i = 0; i < 10; i++) {
     const mat = new THREE.MeshBasicMaterial({
-      color: '#e4effc',
+      color: '#e2d3a8',
       transparent: true,
       opacity: 0,
       depthWrite: false
@@ -2989,6 +3461,77 @@ function updateCamera(dt) {
 }
 
 /* ————————————————————————————————————————————————————————————————
+   Ambient life: NPCs, campfires, chimney smoke & fireflies
+———————————————————————————————————————————————————————————————— */
+function updateAmbient(dt) {
+  // Flickering cabin windows + campfires.
+  for (const f of flickerLights) {
+    const flicker = 1 + Math.sin(time * f.speed + f.phase) * f.amp + Math.sin(time * f.speed * 2.7 + f.phase * 1.3) * f.amp * 0.35;
+    f.light.intensity = f.base * flicker;
+  }
+
+  // Campfire smoke rising and dissolving.
+  for (const p of smokePuffs) {
+    const cycle = (time * p.speed + p.offset) % 1;
+    p.sprite.visible = true;
+    p.sprite.position.set(
+      p.x + Math.sin(time * 0.6 + p.offset * 9) * (0.25 + cycle * 0.7) + cycle * p.drift,
+      p.y + cycle * 5.6,
+      p.z + Math.cos(time * 0.5 + p.offset * 7) * (0.2 + cycle * 0.6)
+    );
+    const sc = p.size * (0.55 + cycle * 2.5);
+    p.sprite.scale.set(sc, sc, 1);
+    p.mat.opacity = Math.sin(Math.min(1, cycle * 1.15) * Math.PI) * 0.3;
+  }
+
+  // Forest crew, hikers and stranded driver.
+  for (let i = 0; i < npcActors.length; i++) {
+    const a = npcActors[i];
+    if (a.kind === 'wave') {
+      a.armR.rotation.z = 2.25 + Math.sin(time * 6.2 + a.phase) * 0.38;
+      a.group.position.y = groundY(a.x, a.z) + Math.sin(time * 1.4 + i) * 0.025;
+    } else if (a.kind === 'walk') {
+      const dx = a.to[0] - a.from[0];
+      const dz = a.to[1] - a.from[1];
+      const len = Math.hypot(dx, dz) || 1;
+      const step = (time * a.speed) / len;
+      let k = (step * a.dir + a.t) % 1;
+      // Ping-pong along the trail segment.
+      if (k < 0) k += 1;
+      const dirSign = Math.floor(step * a.dir + a.t) % 2 === 0 ? 1 : -1;
+      const x = a.from[0] + dx * k;
+      const z = a.from[1] + dz * k;
+      const walkPhase = time * 4.2 + a.phase;
+      a.group.position.set(x, groundY(x, z) + Math.abs(Math.sin(walkPhase)) * 0.045, z);
+      a.group.rotation.y = Math.atan2(dx * dirSign, dz * dirSign);
+      a.armL.rotation.x = Math.sin(walkPhase) * 0.55;
+      a.armR.rotation.x = -Math.sin(walkPhase) * 0.55;
+      a.armL.rotation.z = -0.12;
+      a.armR.rotation.z = 0.12;
+    } else {
+      // Idle campers shift weight, look around and gesture toward the fire.
+      a.group.position.y = groundY(a.x, a.z);
+      a.group.rotation.y = (a.yaw || 0) + Math.sin(time * 0.35 + a.phase) * 0.18;
+      a.armR.rotation.x = Math.sin(time * 0.7 + a.phase) * 0.16;
+      a.armL.rotation.z = -0.12 - Math.sin(time * 0.5 + a.phase) * 0.05;
+    }
+  }
+
+  // Fireflies / warm pollen motes drifting through the clearing.
+  for (const f of fireflies) {
+    const t = time * f.speed + f.phase;
+    const fx = f.x + Math.sin(t * 0.73) * f.radius + Math.sin(t * 1.9) * 0.35;
+    const fz = f.z + Math.cos(t * 0.61) * f.radius + Math.cos(t * 1.5) * 0.35;
+    const fy = groundY(fx, fz) + 0.8 + Math.sin(t * 1.3 + f.phase) * 0.45;
+    f.sprite.position.set(fx, fy, fz);
+    const glow = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(t * 3.2), 2.4);
+    f.mat.opacity = glow * 0.8;
+    const sc = 0.24 + glow * 0.2;
+    f.sprite.scale.set(sc, sc, 1);
+  }
+}
+
+/* ————————————————————————————————————————————————————————————————
    Mud particles, ruts, ripples & surface response
 ———————————————————————————————————————————————————————————————— */
 function spawnMudParticle(w, splash = 0) {
@@ -3003,7 +3546,7 @@ function spawnMudParticle(w, splash = 0) {
   const slipK = Math.min(1.4, w.slip);
   const speedK = Math.min(1.2, Math.abs(player.vf) / 9);
   const power = 0.6 + Math.random() * 0.9 + splash * 0.7;
-  // 9 — Snow spray: plumes thrown backwards and up in a fan behind each tyre.
+  // 9 — Mud spray: plumes thrown backwards and up in a fan behind each tyre.
   p.x = w.x + cy * side * 0.14 + (Math.random() - 0.5) * 0.34;
   p.z = w.z - sy * side * 0.14 + (Math.random() - 0.5) * 0.34;
   p.y = groundY(w.x, w.z) + 0.14 + Math.random() * 0.2 + splash * 0.12;
@@ -3019,10 +3562,10 @@ function spawnMudParticle(w, splash = 0) {
   p.active = true;
 }
 
-function spawnSnowMist(w, slipK, speedK) {
-  if (!snowMist.length) return;
-  const m = snowMist[mistCursor];
-  mistCursor = (mistCursor + 1) % snowMist.length;
+function spawnDustMist(w, slipK, speedK) {
+  if (!dustMist.length) return;
+  const m = dustMist[mistCursor];
+  mistCursor = (mistCursor + 1) % dustMist.length;
   const sy = Math.sin(player.yaw);
   const cy = Math.cos(player.yaw);
   m.active = true;
@@ -3062,7 +3605,7 @@ function updateEffects(dt) {
     lastChurnDecay = time;
   }
 
-  // Frozen tarn: planar reflection shimmer + frost drift drift
+  // Bog pond: travelling ripples on the planar reflection.
   if (iceReflectionMat) {
     iceReflectionMat.uniforms.time.value = time;
   }
@@ -3101,7 +3644,7 @@ function updateEffects(dt) {
       }
     }
 
-    // 9 — Powder roost: every tyre throws snow while rolling, plus heavy spray
+    // 9 — Mud roost: every tyre throws clods while rolling, plus heavy spray
     // from wheelspin. Rear wheels fling more than the steered front pair.
     const axleK = w.front ? 0.45 : 1.0;
     const sprayRate =
@@ -3118,7 +3661,7 @@ function updateEffects(dt) {
         w.emit -= 1;
         bursts++;
         spawnMudParticle(w);
-        if (Math.random() < 0.34) spawnSnowMist(w, slipK, speedK);
+        if (Math.random() < 0.34) spawnDustMist(w, slipK, speedK);
       }
       if (w.emit > 12) w.emit = 0;
     }
@@ -3163,7 +3706,7 @@ function updateEffects(dt) {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
-      // Air drag turns fast roost into a soft hanging powder cloud.
+      // Air drag turns fast roost into a soft hanging dust cloud.
       p.vx *= 1 - 1.1 * dt;
       p.vz *= 1 - 1.1 * dt;
       const gy = groundY(p.x, p.z) + 0.025;
@@ -3205,8 +3748,8 @@ function updateEffects(dt) {
     r.mat.opacity = (1 - p) * (1 - p) * 0.42;
   }
 
-  // 9 — Drift and dissolve the snow-dust puffs.
-  for (const m of snowMist) {
+  // 9 — Drift and dissolve the dust puffs.
+  for (const m of dustMist) {
     if (!m.active) continue;
     m.life += dt;
     const k = m.life / m.maxLife;
@@ -3246,7 +3789,7 @@ function drawMap() {
   const h = ui.minimap.height;
   const cx = w / 2;
   const cy = h / 2;
-  const scale = 0.95;
+  const scale = 0.62;
 
   ctx.clearRect(0, 0, w, h);
   const bg = ctx.createRadialGradient(cx, cy, 8, cx, cy, w * 0.72);
@@ -3268,12 +3811,27 @@ function drawMap() {
   // Bog pool
   const [bx, by] = toMap(BOG.x, BOG.z);
   ctx.beginPath();
-  ctx.arc(bx, by, 15.5 * scale, 0, Math.PI * 2);
+  ctx.arc(bx, by, 12.9 * scale, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(96, 70, 42, 0.55)';
   ctx.fill();
   ctx.strokeStyle = 'rgba(196,158,98,.5)';
   ctx.lineWidth = 1.2;
   ctx.stroke();
+
+  // Ranger cabins
+  for (const site of CABIN_SITES) {
+    const [cxx, cyy] = toMap(site.x, site.z);
+    if (cxx < 4 || cxx > w - 4 || cyy < 4 || cyy > h - 4) continue;
+    ctx.save();
+    ctx.translate(cxx, cyy);
+    ctx.rotate(site.rot);
+    ctx.fillStyle = '#d8a25d';
+    ctx.strokeStyle = 'rgba(20,16,10,.7)';
+    ctx.lineWidth = 1;
+    ctx.fillRect(-3.2, -2.4, 6.4, 4.8);
+    ctx.strokeRect(-3.2, -2.4, 6.4, 4.8);
+    ctx.restore();
+  }
 
   // Trail
   ctx.beginPath();
@@ -3392,22 +3950,22 @@ function updateHud(now) {
   ui.diffBtn.classList.toggle('active', player.locked);
   ui.traction.textContent = player.locked ? '4WD LOCK' : player.slip > 0.32 ? '4WD SLIP' : '4WD';
 
-  let name = 'FIRM SNOW';
+  let name = 'FIRM FOREST LOAM';
   let glyph = '⌁';
   if (player.wet > 0.62) {
-    name = 'DEEP POWDER';
+    name = 'DEEP BOG MUD';
     glyph = '≋';
   } else if (player.wet > 0.36) {
-    name = player.churn > 0.42 ? 'CHURNED SNOW' : 'SOFT SNOWBANK';
+    name = player.churn > 0.42 ? 'CHURNED BOG MUD' : 'SOFT WET MUD';
     glyph = '〰';
   } else if (player.churn > 0.34) {
-    name = 'CHURNED SNOW';
+    name = 'CHURNED MUD';
     glyph = '≈';
   } else if (player.trail > 0.42) {
-    name = player.wet > 0.2 ? 'PACKED SNOW' : 'SNOW TRAIL';
+    name = player.wet > 0.2 ? 'RUTTED DIRT' : 'GRAVEL TRAIL';
     glyph = '⋯';
   } else if (player.wet > 0.14) {
-    name = 'DRIFTING SNOW';
+    name = 'DAMP EARTH';
     glyph = '⌁';
   }
   ui.terrainName.textContent = name;
@@ -3423,7 +3981,7 @@ function updateHud(now) {
   npc.dist = dist;
   if (!complete) {
     ui.objectiveText.textContent = winch
-      ? 'Pull the scout clear of the drift'
+      ? 'Pull the scout clear of the bog'
       : dist < 22
         ? 'Close in and rig the winch'
         : 'Follow the trail to the stranded scout';
@@ -3460,6 +4018,7 @@ function stepSimulation(dt) {
   updateWinch(dt);
   updateTruckVisual(dt);
   updateScout(dt);
+  updateAmbient(dt);
   updateEffects(dt);
   updateCamera(dt);
   updateWinchCable();
@@ -3557,11 +4116,11 @@ function setLoadingProgress(p, label) {
   if (ui.loadingStatus) {
     ui.loadingStatus.textContent =
       label === 'SKY'
-        ? 'CALIBRATING ALPINE SKY'
+        ? 'GRADING FOREST DUSK LIGHT'
         : label === 'VEHICLES'
           ? 'DELIVERING RECOVERY VEHICLES'
           : label === 'MODELS'
-            ? 'PLACING ROCKS & FOLIAGE'
+            ? 'PLANTING PINES, CABINS & ROCK'
             : 'LOADING SURFACE TEXTURES';
   }
 }
@@ -3596,6 +4155,7 @@ async function start() {
       textures: Object.entries(assets.textures || {}).filter(([, v]) => !!v).map(([k]) => k),
       models: Object.entries(assets.models || {}).filter(([, v]) => !!v).map(([k]) => k),
       sky: !!assets.sky,
+      scenery: Object.entries(assets.scenery || {}).filter(([, v]) => !!v).map(([k]) => k),
       sketchfab: Object.entries(vehicleFits).filter(([, v]) => v).map(([k]) => k),
       fittedVehicles: {
         truck: truck?.userData.modelSource || 'procedural',

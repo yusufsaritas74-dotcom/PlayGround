@@ -59,25 +59,27 @@ function gradeHdriToEvening(hdr) {
     const t = y / (h - 1); // 0 = zenith, 0.5 = horizon, 1 = nadir
     let mr, mg, mb;
     if (t < 0.5) {
-      const k = Math.pow(t / 0.5, 1.9);
-      mr = 0.22 + (1.38 - 0.22) * k;
-      mg = 0.3 + (0.8 - 0.3) * k;
-      mb = 0.64 + (0.52 - 0.64) * k;
+      // Clear late-afternoon blue zenith warming to a golden horizon.
+      const k = Math.pow(t / 0.5, 1.85);
+      mr = 0.3 + (1.42 - 0.3) * k;
+      mg = 0.43 + (0.86 - 0.43) * k;
+      mb = 0.74 + (0.44 - 0.74) * k;
     } else {
+      // Warm forest-floor bounce instead of a cold dusk nadir.
       const g = (t - 0.5) / 0.5;
-      mr = 0.58 - 0.42 * g;
-      mg = 0.48 - 0.3 * g;
-      mb = 0.52 - 0.24 * g;
+      mr = 0.56 - 0.4 * g;
+      mg = 0.45 - 0.28 * g;
+      mb = 0.36 - 0.2 * g;
     }
-    const horizonBand = Math.exp(-Math.pow((t - 0.49) / 0.075, 2));
+    const horizonBand = Math.exp(-Math.pow((t - 0.49) / 0.08, 2));
     for (let x = 0; x < w; x++) {
       const i = (y * w + x) * 4;
       let du = Math.abs(x / w - sunU);
       if (du > 0.5) du = 1 - du;
-      const lobe = Math.exp(-Math.pow(du / 0.15, 2)) * horizonBand;
-      const r = d[i] * mr + lobe * 1.55;
-      const g = d[i + 1] * mg + lobe * 0.72;
-      const b = d[i + 2] * mb + lobe * 0.3;
+      const lobe = Math.exp(-Math.pow(du / 0.16, 2)) * horizonBand;
+      const r = d[i] * mr + lobe * 1.5;
+      const g = d[i + 1] * mg + lobe * 0.74;
+      const b = d[i + 2] * mb + lobe * 0.28;
       // Soft highlight shoulder so the low sun/cloud edges stay silky.
       d[i] = r / (1 + r * 0.14);
       d[i + 1] = g / (1 + g * 0.14);
@@ -95,12 +97,24 @@ export const SKETCHFAB_MODELS = {
   scout: 'assets/models/sketchfab/rancher_80.glb'
 };
 
+// Forest vegetation and cabins sourced from Sketchfab (CC Attribution) and
+// optimised for real-time instancing. Attribution sidecars sit next to each GLB.
+export const SKETCHFAB_SCENERY = {
+  pine: 'assets/models/sketchfab/pine_tree.glb',
+  grass: 'assets/models/sketchfab/grass_clump.glb',
+  cabin: 'assets/models/sketchfab/log_cabin.glb'
+};
+
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const SRGB_KEYS = new Set(['terrainDiff', 'groundDiff', 'mudDiff', 'trailDiff', 'rockDiff', 'barkDiff']);
 const NORMAL_KEYS = new Set(['mudNormal']);
 
 export const ASSET_CREDITS = [
   { name: 'Nissan Patrol EXTREME — recovery rig', author: 'CursedCrown', license: 'CC BY', source: 'https://sketchfab.com/models/708ab81564854000af146e79282375be', provider: 'Sketchfab' },
   { name: "Rancher '80 Lifted — stranded scout", author: 'Daniel Zhabotinsky', license: 'CC BY', source: 'https://sketchfab.com/models/fbf1767c4c3a450caa59c6431af79263', provider: 'Sketchfab' },
+  { name: 'Low Poly pine tree — forest pines', author: 'eucalyp555', license: 'CC BY', source: 'https://sketchfab.com/3d-models/low-poly-pine-tree-c1d140fc15bd40928989d0ca79365e13', provider: 'Sketchfab' },
+  { name: 'Low-Poly Grass — forest ground cover', author: 'Talaei-dev', license: 'CC BY', source: 'https://sketchfab.com/3d-models/low-poly-grass-3ab12df56ac04d63a096562ce3fc0763', provider: 'Sketchfab' },
+  { name: 'Low Poly Log Cabin – Cozy Wooden House — ranger cabins', author: 'Gunpark010', license: 'CC BY', source: 'https://sketchfab.com/3d-models/low-poly-log-cabin-cozy-wooden-house-f04eb93900a64f5eab4886d592917f1c', provider: 'Sketchfab' },
   { name: 'Kloofendal 48d Partly Cloudy (Pure Sky) HDRI', author: 'Greg Zaal', license: 'CC0', source: 'https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky' },
   { name: 'Aerial Grass Rock', author: 'Poly Haven', license: 'CC0', source: 'https://polyhaven.com/a/aerial_grass_rock' },
   { name: 'Forest Ground 04', author: 'Poly Haven', license: 'CC0', source: 'https://polyhaven.com/a/forest_ground_04' },
@@ -238,12 +252,171 @@ async function loadSketchfabVehicles(loader, onOne) {
 }
 
 /**
+ * Merge the two Sketchfab pine meshes (trunk + layered needles) into one
+ * vertex-coloured instancing template, normalised to height 1 with its base at y=0.
+ */
+function extractPineTemplate(root) {
+  root.updateMatrixWorld(true);
+  const meshes = [];
+  root.traverse((o) => {
+    if (o.isMesh && o.geometry) meshes.push(o);
+  });
+  if (!meshes.length) return null;
+
+  const parts = [];
+  const bounds = new THREE.Box3();
+  for (const mesh of meshes) {
+    const geo = mesh.geometry.clone();
+    geo.applyMatrix4(mesh.matrixWorld);
+    geo.computeBoundingBox();
+    bounds.union(geo.boundingBox);
+    const size = geo.boundingBox.getSize(new THREE.Vector3());
+    // The thin trunk mesh has a much smaller width/height ratio than the crown.
+    const isTrunk = Math.max(size.x, size.z) / Math.max(size.y, 0.0001) < 0.45;
+    parts.push({ geo, isTrunk });
+  }
+  const size = bounds.getSize(new THREE.Vector3());
+  const center = bounds.getCenter(new THREE.Vector3());
+  const scale = 1 / Math.max(size.y, 0.0001);
+
+  const trunkDark = new THREE.Color('#33231a');
+  const trunkLight = new THREE.Color('#6b4c30');
+  const pineDark = new THREE.Color('#213a1e');
+  const pineMid = new THREE.Color('#3a5f2c');
+  const pineLight = new THREE.Color('#6f9648');
+  const pineWarm = new THREE.Color('#9a9a4e');
+  const col = new THREE.Color();
+
+  const positions = [];
+  const normals = [];
+  const colors = [];
+  const indices = [];
+  let base = 0;
+  const nm = new THREE.Matrix3();
+  for (const { geo, isTrunk } of parts) {
+    const pos = geo.attributes.position;
+    const nor = geo.attributes.normal;
+    const idx = geo.index;
+    for (let i = 0; i < pos.count; i++) {
+      const x = (pos.getX(i) - center.x) * scale;
+      const y = (pos.getY(i) - bounds.min.y) * scale;
+      const z = (pos.getZ(i) - center.z) * scale;
+      positions.push(x, y, z);
+      if (nor) {
+        const nx = nor.getX(i);
+        const ny = nor.getY(i);
+        const nz = nor.getZ(i);
+        const l = Math.hypot(nx, ny, nz) || 1;
+        normals.push(nx / l, ny / l, nz / l);
+      } else {
+        normals.push(0, 1, 0);
+      }
+      const jitter = 0.5 + 0.5 * Math.sin(x * 53.0 + y * 29.0 + z * 47.0);
+      if (isTrunk) {
+        col.copy(trunkDark).lerp(trunkLight, 0.2 + 0.6 * jitter);
+      } else {
+        const h = clamp01((y - 0.1) / 0.82);
+        col.copy(pineDark).lerp(pineMid, clamp01(h * 1.25));
+        col.lerp(pineLight, clamp01((h - 0.35) * 1.3) * (0.45 + 0.55 * jitter));
+        const warm = clamp01(0.5 + 0.5 * (x * 1.6 - z * 0.5)) * 0.16;
+        col.lerp(pineWarm, warm);
+      }
+      colors.push(col.r, col.g, col.b);
+    }
+    if (idx) {
+      for (let i = 0; i < idx.count; i++) indices.push(base + idx.getX(i));
+    } else {
+      for (let i = 0; i < pos.count; i++) indices.push(base + i);
+    }
+    base += pos.count;
+    geo.dispose();
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.9,
+    metalness: 0,
+    flatShading: true,
+    envMapIntensity: 0.48
+  });
+  return { geometry, material };
+}
+
+/** Normalise the Sketchfab grass patch to width 1, base at y=0 and alpha-tested material. */
+function extractGrassTemplate(root) {
+  root.updateMatrixWorld(true);
+  let source = null;
+  root.traverse((o) => {
+    if (!source && o.isMesh && o.geometry) source = o;
+  });
+  if (!source) return null;
+  const geometry = source.geometry.clone();
+  geometry.applyMatrix4(source.matrixWorld);
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox.clone();
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const scale = 1 / Math.max(size.x, size.y, size.z, 0.0001);
+  const norm = new THREE.Matrix4()
+    .makeScale(scale, scale, scale)
+    .multiply(new THREE.Matrix4().makeTranslation(-center.x, -box.min.y, -center.z));
+  geometry.applyMatrix4(norm);
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+
+  let sourceMat = source.material;
+  if (Array.isArray(sourceMat)) sourceMat = sourceMat[0];
+  const material = sourceMat ? sourceMat.clone() : new THREE.MeshStandardMaterial({ color: '#6f8f45' });
+  material.transparent = false;
+  material.alphaTest = 0.32;
+  material.depthWrite = true;
+  material.side = THREE.DoubleSide;
+  material.roughness = 0.9;
+  material.metalness = 0;
+  material.envMapIntensity = 0.42;
+  if (material.color) material.color.set('#dbe8b8');
+  material.needsUpdate = true;
+  return { geometry, material };
+}
+
+async function loadSketchfabScenery(loader, onOne) {
+  const out = { pine: null, grass: null, cabin: null };
+  await Promise.all(
+    Object.entries(SKETCHFAB_SCENERY).map(async ([key, url]) => {
+      try {
+        const gltf = await loader.loadAsync(url);
+        if (key === 'pine') out.pine = extractPineTemplate(gltf.scene);
+        else if (key === 'grass') out.grass = extractGrassTemplate(gltf.scene);
+        else if (key === 'cabin') out.cabin = gltf.scene || null;
+      } catch (error) {
+        console.warn(`[assets] Sketchfab scenery unavailable: ${url}`, error?.message || error);
+        out[key] = null;
+      }
+      onOne?.();
+    })
+  );
+  return out;
+}
+
+/**
  * Load all textures, models, vehicles and the HDRI environment.
  * Resolves with whatever succeeded; missing items are simply null.
  */
 export async function loadGameAssets({ renderer, onProgress, lowPower = false }) {
   const total =
-    Object.keys(TEXTURES).length + Object.keys(MODEL_PATHS).length + Object.keys(SKETCHFAB_MODELS).length + 1;
+    Object.keys(TEXTURES).length +
+    Object.keys(MODEL_PATHS).length +
+    Object.keys(SKETCHFAB_MODELS).length +
+    Object.keys(SKETCHFAB_SCENERY).length +
+    1;
   let loaded = 0;
   const report = (label) => {
     loaded++;
@@ -276,15 +449,16 @@ export async function loadGameAssets({ renderer, onProgress, lowPower = false })
     .then((response) => (response.ok ? response.json() : {}))
     .catch(() => ({}));
 
-  const [textures, models, vehicles, sky, manifest] = await Promise.all([
+  const [textures, models, vehicles, scenery, sky, manifest] = await Promise.all([
     loadTextureSet(textureLoader, renderer, () => report('TEXTURES'), lowPower),
     loadModels(gltfLoader, () => report('MODELS')),
     loadSketchfabVehicles(gltfLoader, () => report('VEHICLES')),
+    loadSketchfabScenery(gltfLoader, () => report('SCENERY')),
     hdriPromise,
     manifestPromise
   ]);
 
-  return { textures, models, vehicles, sky, manifest };
+  return { textures, models, vehicles, scenery, sky, manifest };
 }
 
 /** Optional custom GLB models. Drop a file into /assets/models and list it in assets/manifest.json. */
