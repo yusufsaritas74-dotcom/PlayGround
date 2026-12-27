@@ -1,0 +1,19 @@
+{
+  "uid": "f04eb93900a64f5eab4886d592917f1c",
+  "name": "Low Poly Log Cabin \u2013 Cozy Wooden House",
+  "author": "Gunpark010",
+  "authorUrl": "https://sketchfab.com/Gunpark010",
+  "license": "CC Attribution",
+  "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+  "modelUrl": "https://sketchfab.com/3d-models/low-poly-log-cabin-cozy-wooden-house-f04eb93900a64f5eab4886d592917f1c",
+  "thumbnailUrl": "https://media.sketchfab.com/models/f04eb93900a64f5eab4886d592917f1c/thumbnails/cb0dcab4b6f34473ae8f493cb201cbdd/39c6e0ea8ec64771b0639a344445ebb3.jpeg",
+  "glbBytes": 4288200,
+  "faceCount": 67308,
+  "vertexCount": 35698,
+  "animationCount": 0,
+  "animations": [],
+  "source": "Sketchfab public viewer extraction; normalized for real-time instancing",
+  "optimization": "Interior props dropped, meshes merged by material (8 draw calls), 60084 triangles, procedural vertex-free PBR factors preserved",
+  "sourceFaceCount": 67308,
+  "optimizedFaceCount": 60084
+}

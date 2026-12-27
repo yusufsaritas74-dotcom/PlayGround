@@ -1,0 +1,16 @@
+{
+  "uid": "3ab12df56ac04d63a096562ce3fc0763",
+  "name": "Low-Poly Grass",
+  "author": "Talaei-dev",
+  "authorUrl": "https://sketchfab.com/Talaei",
+  "license": "CC Attribution",
+  "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+  "modelUrl": "https://sketchfab.com/3d-models/low-poly-grass-3ab12df56ac04d63a096562ce3fc0763",
+  "thumbnailUrl": "https://media.sketchfab.com/models/3ab12df56ac04d63a096562ce3fc0763/thumbnails/051f2d6c0bb84aa6bdd9b0d831cdb354/b865047f50324e98ab7d2a6ba1b1dc6a.jpeg",
+  "glbBytes": 413992,
+  "faceCount": 630,
+  "vertexCount": 861,
+  "animationCount": 0,
+  "animations": [],
+  "source": "Sketchfab public viewer extraction; normalized for real-time instancing"
+}
