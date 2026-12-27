@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#0b0618" />
+  <meta name="description" content="Vadi Yarışı: Vadide yarışan 6 jet, tepede onları izleyen bir UFO. Dikey 9:16 Three.js uçuş yarışı." />
+  <title>Vadi Yarışı — UFO Gölgesinde 6 Jet</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23160a3c'/%3E%3Cpath d='M32 10l7 20 17 7-17 7-7 12-7-12-17-7 17-7z' fill='%23ffd45c'/%3E%3Ccircle cx='32' cy='37' r='5' fill='%2365f4ff'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./assets/fonts.css" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.min.js" } }
+  </script>
+</head>
+<body data-state="title">
+  <div class="page-bg" aria-hidden="true"></div>
+  <div class="page-grid" aria-hidden="true"></div>
+  <div class="page-word" aria-hidden="true">VADİ</div>
+
+  <div class="shell">
+    <!-- LEFT EDITORIAL PANEL (desktop) -->
+    <aside class="side side-left" aria-hidden="true">
+      <div class="side-head">
+        <span class="side-index">KANYON KUPASI</span>
+        <span class="side-year">2026</span>
+      </div>
+      <div class="side-main">
+        <p class="side-kicker"><i></i> UFO GÖLGESİNDE</p>
+        <h2 class="side-title">VADİ<br /><span>YARIŞI</span></h2>
+        <p class="side-desc">Altı jet, tek vadi, tepede bir UFO. Çekim ışınına yakalanmadan iki turu önde bitir.</p>
+      </div>
+      <div class="side-keys">
+        <div class="side-label">KONTROLLER</div>
+        <div class="key-row">
+          <div class="keycaps"><kbd>←</kbd><kbd>→</kbd></div><span>Yönlendir</span>
+        </div>
+        <div class="key-row">
+          <div class="keycaps"><kbd>↑</kbd><kbd>↓</kbd></div><span>İrtifa</span>
+        </div>
+        <div class="key-row">
+          <div class="keycaps"><kbd class="wide">BOŞLUK</kbd></div><span>Boost</span>
+        </div>
+        <div class="key-row">
+          <div class="keycaps"><kbd>P</kbd></div><span>Duraklat</span>
+        </div>
+      </div>
+      <div class="side-foot">
+        <span>DİKEY UÇUŞ · 9:16</span>
+        <span>SAHNE 01</span>
+      </div>
+    </aside>
+
+    <!-- 9:16 GAME STAGE -->
+    <main class="stage" id="stage" aria-label="Vadi Yarışı oyun alanı">
+      <canvas id="scene" aria-label="Vadide yarışan altı jet ve tepede süzülen UFO"></canvas>
+
+      <!-- Screen-space effects -->
+      <div class="fx fx-vignette" aria-hidden="true"></div>
+      <div class="fx fx-boost" id="fx-boost" aria-hidden="true"></div>
+      <div class="fx fx-beam" id="fx-beam" aria-hidden="true"></div>
+      <div class="fx fx-hit" id="fx-hit" aria-hidden="true"></div>
+
+      <!-- HUD -->
+      <div class="hud" id="hud" aria-hidden="true">
+        <div class="hud-top">
+          <div class="hud-block hud-pos">
+            <span class="hud-label">SIRALAMA</span>
+            <div class="pos-value"><span id="pos-num">6</span><span class="pos-total">/6</span></div>
+          </div>
+          <div class="hud-block hud-lap">
+            <span class="hud-label">TUR</span>
+            <div class="lap-value"><span id="lap-num">1</span><span class="lap-total">/2</span></div>
+            <div class="lap-dots" id="lap-dots"><i></i><i></i></div>
+          </div>
+          <div class="hud-right">
+            <div class="hud-block hud-time">
+              <span class="hud-label">SÜRE</span>
+              <div class="time-value" id="time-num">00:00.00</div>
+            </div>
+            <div class="hud-buttons">
+              <button class="icon-btn js-sound" type="button" aria-label="Sesi aç veya kapat">
+                <svg class="ico ico-on" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.5 3a4.5 4.5 0 0 0-2-3.74v7.48A4.5 4.5 0 0 0 16.5 12Zm-2-8.6v2.1a7 7 0 0 1 0 13v2.1a9 9 0 0 0 0-17.2Z"/></svg>
+                <svg class="ico ico-off" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4Zm15.5.4L18.1 8l-2.1 2.1L13.9 8l-1.4 1.4 2.1 2.1-2.1 2.1 1.4 1.4 2.1-2.1 2.1 2.1 1.4-1.4-2.1-2.1 2.1-2.1Z"/></svg>
+              </button>
+              <button class="icon-btn" id="pause-btn" type="button" aria-label="Duraklat">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M7 5h4v14H7V5Zm6 0h4v14h-4V5Z"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <ol class="leaderboard" id="leaderboard"></ol>
+
+        <div class="beam-alert" id="beam-alert">
+          <span class="beam-pulse"></span>
+          <div>
+            <strong>ÇEKİM IŞINI</strong>
+            <small>UFO seni kilitledi — yavaşladın!</small>
+          </div>
+        </div>
+
+        <div class="hud-bottom">
+          <div class="speedo">
+            <div class="speed-head"><span class="hud-label">HIZ</span></div>
+            <div class="speed-main"><span id="speed-num">000</span><span class="speed-unit">KM/S</span></div>
+            <div class="speed-bar"><i id="speed-fill"></i></div>
+          </div>
+          <div class="energy" id="energy-box">
+            <div class="energy-head">
+              <span class="hud-label">BOOST</span>
+              <span class="energy-val" id="energy-val">%62</span>
+            </div>
+            <div class="energy-bar"><i id="energy-fill"></i><span class="energy-ticks"></span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TITLE SCREEN -->
+      <section id="screen-title" class="screen screen-title" aria-label="Ana menü">
+        <div class="title-top">
+          <div class="title-bar">
+            <span class="title-badge"><i></i> KANYON KUPASI · 2026</span>
+            <button class="icon-btn js-sound" type="button" aria-label="Sesi aç veya kapat">
+              <svg class="ico ico-on" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.5 3a4.5 4.5 0 0 0-2-3.74v7.48A4.5 4.5 0 0 0 16.5 12Zm-2-8.6v2.1a7 7 0 0 1 0 13v2.1a9 9 0 0 0 0-17.2Z"/></svg>
+              <svg class="ico ico-off" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4Zm15.5.4L18.1 8l-2.1 2.1L13.9 8l-1.4 1.4 2.1 2.1-2.1 2.1 1.4 1.4 2.1-2.1 2.1 2.1 1.4-1.4-2.1-2.1 2.1-2.1Z"/></svg>
+            </button>
+          </div>
+          <h1 class="game-title">
+            <span class="title-vadi">VADİ</span>
+            <span class="title-yaris">YARIŞI</span>
+          </h1>
+          <div class="title-meta"><span>UFO GÖLGESİNDE</span><i></i><span>6 JET</span><i></i><span>2 TUR</span></div>
+        </div>
+
+        <div class="title-bottom">
+          <p class="title-copy">Vadide altı jet yarışıyor, tepede UFO bekliyor. <strong>Çekim ışınına yakalanmadan</strong> iki turu önde bitir.</p>
+          <button id="start-btn" class="btn btn-primary btn-start" type="button" aria-label="Start">
+            <span class="btn-play" aria-hidden="true">▶</span>
+            <span class="btn-text">YARIŞA BAŞLA</span>
+            <span class="btn-hint">ENTER</span>
+          </button>
+          <div class="title-hints">
+            <span class="hint-keys"><kbd>←</kbd><kbd>→</kbd> YÖN</span>
+            <span class="hint-keys"><kbd>↑</kbd><kbd>↓</kbd> İRTİFA</span>
+            <span class="hint-keys"><kbd class="wide">BOŞLUK</kbd> BOOST</span>
+            <span class="hint-touch"><b>SOL</b> joystick ile uç · <b>SAĞ</b> butonla boost</span>
+          </div>
+          <div class="title-record" id="title-record">REKOR: <strong>—</strong></div>
+        </div>
+      </section>
+
+      <!-- COUNTDOWN -->
+      <div id="countdown" class="countdown" aria-live="assertive">
+        <span id="countdown-num">3</span>
+        <small id="countdown-label">MOTORLAR HAZIR</small>
+      </div>
+
+      <!-- TRANSIENT RACE CALLOUT -->
+      <div id="race-toast" class="race-toast" aria-live="polite"></div>
+
+      <!-- PAUSE -->
+      <section id="screen-pause" class="screen screen-modal" hidden>
+        <div class="modal-card modal-pause">
+          <span class="modal-kicker">MOLA</span>
+          <h2>NEFES AL</h2>
+          <p class="modal-copy">UFO seni bekliyor. Hazır olduğunda kaldığın yerden devam et.</p>
+          <div class="modal-actions">
+            <button id="resume-btn" class="btn btn-primary" type="button">
+              <span class="btn-play" aria-hidden="true">▶</span><span class="btn-text">DEVAM ET</span>
+              <span class="btn-hint">P</span>
+            </button>
+            <button id="restart-pause-btn" class="btn btn-ghost" type="button"><span class="btn-text">YENİDEN BAŞLAT</span></button>
+            <button id="menu-pause-btn" class="btn btn-quiet" type="button"><span class="btn-text">ANA MENÜ</span></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- RESULT -->
+      <section id="screen-result" class="screen screen-modal screen-result" hidden>
+        <div class="modal-card result-card">
+          <span class="modal-kicker" id="result-kicker">YARIŞ TAMAMLANDI</span>
+          <div class="result-headline">
+            <div class="result-pos" id="result-pos">1.</div>
+            <div class="result-titles">
+              <h2 id="result-title">VADİNİN HÂKİMİ!</h2>
+              <p id="result-sub">Altı jeti geride bıraktın.</p>
+            </div>
+          </div>
+          <div class="result-stats">
+            <div><span>TOPLAM SÜRE</span><strong id="result-time">00:00.00</strong></div>
+            <div><span>EN İYİ TUR</span><strong id="result-bestlap">00:00.00</strong></div>
+            <div><span>HALKA</span><strong id="result-rings">0/9</strong></div>
+          </div>
+          <div class="result-board">
+            <div class="result-board-head"><span>SIRALAMA</span><span>SÜRE / FARK</span></div>
+            <ol id="result-standings"></ol>
+          </div>
+          <div class="result-record" id="result-record">YENİ REKOR!</div>
+          <div class="modal-actions">
+            <button id="again-btn" class="btn btn-primary" type="button">
+              <span class="btn-play" aria-hidden="true">↻</span><span class="btn-text">TEKRAR YARIŞ</span>
+              <span class="btn-hint">R</span>
+            </button>
+            <button id="menu-btn" class="btn btn-ghost" type="button"><span class="btn-text">ANA MENÜ</span></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TOUCH CONTROLS -->
+      <div id="touch-controls" class="touch-controls" aria-hidden="true">
+        <div id="joystick" class="joystick">
+          <svg viewBox="0 0 100 100" aria-hidden="true">
+            <circle cx="50" cy="50" r="46" class="joy-ring" />
+            <path d="M9 50h82M50 9v82" class="joy-cross" />
+            <path d="M50 6l-4.5 7h9zM50 94l-4.5-7h9zM6 50l7-4.5v9zM94 50l-7-4.5v9z" class="joy-arrow" />
+          </svg>
+          <div class="joystick-knob" id="joystick-knob"></div>
+        </div>
+        <button id="boost-btn" class="boost-btn" type="button" aria-label="Boost" tabindex="-1">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2Z" /></svg>
+          <span>BOOST</span>
+          <small>BASILI TUT</small>
+        </button>
+      </div>
+    </main>
+
+    <!-- RIGHT EDITORIAL PANEL (desktop) -->
+    <aside class="side side-right" aria-hidden="true">
+      <div class="side-head">
+        <span class="side-index">BAŞLANGIÇ GRİDİ</span>
+        <span class="side-year">6 JET</span>
+      </div>
+      <ol class="roster">
+        <li><span class="roster-num" style="--c:#ffd23f">01</span><div><strong>SEN</strong><small>ALTIN JET</small></div><span class="roster-tag">ODAK</span></li>
+        <li><span class="roster-num" style="--c:#ff5a47">02</span><div><strong>ŞAHİN</strong><small>KIZIL JET</small></div></li>
+        <li><span class="roster-num" style="--c:#3cb4ff">03</span><div><strong>PUSULA</strong><small>MAVİ JET</small></div></li>
+        <li><span class="roster-num" style="--c:#58e3a4">04</span><div><strong>ZÜMRÜT</strong><small>YEŞİL JET</small></div></li>
+        <li><span class="roster-num" style="--c:#a884ff">05</span><div><strong>EFSANE</strong><small>MOR JET</small></div></li>
+        <li><span class="roster-num" style="--c:#f3e7d3">06</span><div><strong>KAYA</strong><small>FİLDİŞİ JET</small></div></li>
+      </ol>
+      <div class="brief">
+        <div class="side-label">UFO PROTOKOLÜ</div>
+        <p><strong>Lider</strong> olan jet, tepedeki UFO'nun çekim ışınına yakalanır ve yavaşlar. Işın aktifken öne geç!</p>
+      </div>
+      <div class="brief brief-tip">
+        <div class="side-label">SAHA NOTU</div>
+        <p>Vadideki <strong>altın halkaları</strong> topla; enerjin dolsun, boost'a bas.</p>
+      </div>
+      <div class="side-status">
+        <span class="pulse-dot"></span><span id="side-status-text">HAZIR</span>
+        <span class="side-status-right">2 TUR · 6 JET</span>
+      </div>
+    </aside>
+  </div>
+
+  <script type="module" src="./src/game.js"></script>
+</body>
+</html>
