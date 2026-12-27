@@ -3618,7 +3618,12 @@ async function start() {
         if (!vehicle) return null;
         vehicle.updateMatrixWorld(true);
         const ud = vehicle.userData;
-        const box = new THREE.Box3().setFromObject(vehicle);
+        // Measure the body/wheels only — headlight cones and glow sprites are
+        // effects, not part of the vehicle footprint.
+        const box = new THREE.Box3().setFromObject(ud.shell || vehicle);
+        if (!ud.usingImported) {
+          for (const w of ud.wheels || []) box.expandByObject(w.pivot);
+        }
         const size = box.getSize(new THREE.Vector3());
         return {
           role,

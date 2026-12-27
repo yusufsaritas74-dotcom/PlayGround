@@ -50,9 +50,18 @@ On phones and tablets, the on-screen directional pad, diff-lock and winch button
   10. **Volumetric headlights** — additive light-shaft cones with drifting dust noise, lamp halos and real SpotLights pooling warm light ahead of both vehicles.
   11. **Cinematic color grading** — an HDR render target feeds a final fullscreen pass with teal/amber split toning, gentle S-curve, saturation lift, vignette, film grain and ACES output.
 - **Effects and feel** — ice ripples, winch cable, procedural engine/squelch audio, chase camera, and radial minimap.
-- **Real assets** — 18 Poly Haven CC0 texture sets, 9 Poly Haven nature models, the Kloofendal HDRI sky, and two Sketchfab CC BY vehicles. Every asset loader is failure-tolerant and falls back to procedural geometry/materials.
-- **Quality modes** — software rasterizers and touch devices use lite mode (0.6 render scale on software GPUs, 1024 px soft shadow map, 512 px planar-reflection target, no MSAA) while still keeping every effect; force it with `?quality=low` or `?lite`, or request the full pipeline with `?quality=high`.
-- **Responsive HUD** — layouts verified down to 280 px wide and in short landscape phone viewports.
+- **Real assets** — 6 Poly Haven CC0 PBR texture sets (18 maps), 9 Poly Haven nature models, the Kloofendal HDRI sky, and two Sketchfab CC BY vehicles. Every asset loader is failure-tolerant and falls back to procedural geometry/materials.
+- **Quality modes** — lite mode keeps all 11 effects while reducing GPU cost; force it with `?quality=low` (or `?lite`), or request the full pipeline with `?quality=high`.
+- **Responsive HUD** — layouts verified from 280 px phones through 1920 px desktops, including short landscape phone viewports.
+
+## Quality modes
+
+| Mode | When it is used | Render path |
+| --- | --- | --- |
+| **Lite** (`?quality=low` or `?lite`) | Forced by URL, or selected automatically on touch/coarse-pointer devices and software rasterizers (SwiftShader, llvmpipe) | 0.6 render scale on software GPUs, 1024 px soft shadow map, 512 px planar-reflection target without MSAA, lighter scenery scatter, and the same 11 visual effects. |
+| **High** (`?quality=high`) | Forced by URL; otherwise used on desktop hardware GPUs | Up to 1.6× pixel ratio, 2048 px soft shadow map, 1024 px planar reflection with 4× MSAA, full scenery scatter, and the complete post-processing/render-target pipeline. |
+
+`?quality=high` overrides touch and software-renderer detection, which is useful for inspection but can be slow under CPU-only rendering. The active mode, renderer pixel ratio and shadow state are available through `window.__gameDebug.quality`.
 
 ## Project layout
 
