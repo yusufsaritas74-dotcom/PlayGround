@@ -1,0 +1,18 @@
+{
+  "uid": "c1d140fc15bd40928989d0ca79365e13",
+  "name": "Low Poly pine tree",
+  "author": "eucalyp555",
+  "authorUrl": "https://sketchfab.com/eucalyp555",
+  "license": "CC Attribution",
+  "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+  "modelUrl": "https://sketchfab.com/3d-models/low-poly-pine-tree-c1d140fc15bd40928989d0ca79365e13",
+  "thumbnailUrl": "https://media.sketchfab.com/models/c1d140fc15bd40928989d0ca79365e13/thumbnails/465f602c45454d8f813cc54198930c24/ae58b4fd6d304028af1d89ebda8d440a.jpeg",
+  "glbBytes": 96836,
+  "faceCount": 888,
+  "vertexCount": 458,
+  "textureCount": 0,
+  "textureMaxResolution": 0,
+  "animationCount": 0,
+  "animations": [],
+  "notes": "Trunk and crown exported as separate meshes; materials colored in-engine for the forest scene."
+}

@@ -1,0 +1,18 @@
+{
+  "uid": "f04eb93900a64f5eab4886d592917f1c",
+  "name": "Low Poly Log Cabin – Cozy Wooden House",
+  "author": "Gunpark010",
+  "authorUrl": "https://sketchfab.com/Gunpark010",
+  "license": "CC Attribution",
+  "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+  "modelUrl": "https://sketchfab.com/3d-models/low-poly-log-cabin-cozy-wooden-house-f04eb93900a64f5eab4886d592917f1c",
+  "thumbnailUrl": "https://media.sketchfab.com/models/f04eb93900a64f5eab4886d592917f1c/thumbnails/cb0dcab4b6f34473ae8f493cb201cbdd/39c6e0ea8ec64771b0639a344445ebb3.jpeg",
+  "glbBytes": 4288200,
+  "faceCount": 67308,
+  "vertexCount": 35698,
+  "textureCount": 0,
+  "textureMaxResolution": 0,
+  "animationCount": 0,
+  "animations": [],
+  "notes": "Merged by material and interior cutaway props removed for runtime; materials colored in-engine/source."
+}
