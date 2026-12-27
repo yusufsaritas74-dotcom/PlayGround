@@ -40,6 +40,54 @@ export const MODEL_PATHS = {
 
 export const HDRI_PATH = 'assets/hdri/kloofendal_puresky_1k.hdr';
 
+/**
+ * 5 — Grade the CC0 daylight HDRI into a golden-hour evening sky in linear
+ * radiance space: cool violet-blue zenith, peach/amber horizon band, a warm
+ * sunset glow lobe and a deep dusk ground bounce. Cloud luminance detail is
+ * preserved (multiplicative grade), only the lighting character changes.
+ */
+function gradeHdriToEvening(hdr) {
+  const w = hdr.image.width;
+  const h = hdr.image.height;
+  const d = hdr.image.data;
+  const sstep = (a, b, x) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  const sunU = 0.68;
+  for (let y = 0; y < h; y++) {
+    const t = y / (h - 1); // 0 = zenith, 0.5 = horizon, 1 = nadir
+    let mr, mg, mb;
+    if (t < 0.5) {
+      const k = Math.pow(t / 0.5, 1.9);
+      mr = 0.22 + (1.38 - 0.22) * k;
+      mg = 0.3 + (0.8 - 0.3) * k;
+      mb = 0.64 + (0.52 - 0.64) * k;
+    } else {
+      const g = (t - 0.5) / 0.5;
+      mr = 0.58 - 0.42 * g;
+      mg = 0.48 - 0.3 * g;
+      mb = 0.52 - 0.24 * g;
+    }
+    const horizonBand = Math.exp(-Math.pow((t - 0.49) / 0.075, 2));
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      let du = Math.abs(x / w - sunU);
+      if (du > 0.5) du = 1 - du;
+      const lobe = Math.exp(-Math.pow(du / 0.15, 2)) * horizonBand;
+      const r = d[i] * mr + lobe * 1.55;
+      const g = d[i + 1] * mg + lobe * 0.72;
+      const b = d[i + 2] * mb + lobe * 0.3;
+      // Soft highlight shoulder so the low sun/cloud edges stay silky.
+      d[i] = r / (1 + r * 0.14);
+      d[i + 1] = g / (1 + g * 0.14);
+      d[i + 2] = b / (1 + b * 0.14);
+      d[i + 3] = 1;
+    }
+  }
+  hdr.needsUpdate = true;
+}
+
 // Hero recovery rig + stranded scout. Both are CC Attribution models from Sketchfab;
 // attribution sidecars live next to the GLBs and are surfaced in the in-game credits.
 export const SKETCHFAB_MODELS = {
@@ -208,8 +256,9 @@ export async function loadGameAssets({ renderer, onProgress, lowPower = false })
 
   const hdriPromise = (async () => {
     try {
-      const hdr = await rgbeLoader.loadAsync(HDRI_PATH);
+      const hdr = await rgbeLoader.setDataType(THREE.FloatType).loadAsync(HDRI_PATH);
       hdr.mapping = THREE.EquirectangularReflectionMapping;
+      gradeHdriToEvening(hdr);
       const pmrem = new THREE.PMREMGenerator(renderer);
       pmrem.compileEquirectangularShader();
       const envMap = pmrem.fromEquirectangular(hdr).texture;
