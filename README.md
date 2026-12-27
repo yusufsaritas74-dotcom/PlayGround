@@ -1,6 +1,6 @@
 # RIDGELINE — Wild Recovery
 
-A browser-based off-road recovery game built with Three.js. Drive a Nissan Patrol recovery rig down a rain-softened alpine trail, find the stranded scout bogged in the mud, and winch them out.
+A browser-based off-road recovery game built with Three.js. Drive a Nissan Patrol recovery rig down a snowbound alpine trail at golden hour, find the stranded scout stuck in a frozen tarn drift, and winch them out.
 
 ![RIDGELINE — Wild Recovery](game.png)
 
@@ -18,9 +18,9 @@ No build step is needed. The project is dependency-free static HTML/CSS/JS. Thre
 | Input | Action |
 | --- | --- |
 | `W` `A` `S` `D` / arrow keys | Drive and steer |
-| `Space` / **DIFF LOCK** | Lock the differential for extra mud traction |
+| `Space` / **DIFF LOCK** | Lock the differential for extra traction in deep snow |
 | `E` / **DEPLOY WINCH** | Attach the winch within 32 m of the scout |
-| `R` | Reset the run (vehicle, scout, churned mud and camera) |
+| `R` | Reset the run (vehicle, scout, churned snow, ruts and camera) |
 | `P` / `Esc` | Pause, or close the credits panel |
 | `M` | Mute/unmute field audio |
 | Drag the scene | Orbit the chase camera |
@@ -30,16 +30,28 @@ On phones and tablets, the on-screen directional pad, diff-lock and winch button
 ### Objective
 
 1. Follow the trail and minimap marker to the stranded scout (the winch reaches up to 32 m).
-2. In deep mud, lock the differential to stop open-diff wheelspin, or rock the rig in reverse. Watch the grip, sink depth and slip readouts in the telemetry panel; sustained digging trips the **BOGGED DOWN** alert.
-3. Engage the winch within range. The line pulls the scout toward the rig and completes the recovery contract once the scout is clear.
+2. In deep powder, lock the differential to stop open-diff wheelspin, or rock the rig in reverse. Watch the grip, sink depth and slip readouts in the telemetry panel; sustained digging trips the **BOGGED DOWN** alert.
+3. Engage the winch within range. The line pulls the scout toward the rig and completes the recovery contract once the scout is clear of the frozen tarn.
 
 ## What's in the game
 
-- **Realistic mud model** — per-wheel surface sampling with rut memory, sinkage, slip, open vs. locked differential traction, reduced lateral grip, and bodywork mud coating.
-- **Deformable trail** — a churned-mud field plus a painted mud overlay that records ruts and tyre tracks.
-- **Effects and feel** — mud particles, water splashes and ripples, winch cable, procedural engine/squelch audio, chase camera, and radial minimap.
+- **Realistic snow model** — per-wheel surface sampling with churn memory, sinkage, slip, open vs. locked differential traction, reduced lateral grip, and a snow-dust coating on bodywork.
+- **Deformable snow track** — a churned-snow field plus a painted overlay that records ruts and tyre tracks, driving both a tangent-space normal map and a roughness map.
+- **Eleven-part winter renderer**
+  1. **Procedural snow albedo** — tileable fBm drifts, sastrugi ridges, blue hollows and crystal glints.
+  2. **Rut normal map** — live height field pressed by the tyres and converted each upload into a tangent-space normal map.
+  3. **Roughness maps** — wind-glazed ice lanes and clear black tarn ice gleam while packed ruts and tyre rubber stay matte.
+  4. **Ambient occlusion** — canopy occlusion baked into terrain vertex colours plus soft contact-shadow blobs under every pine.
+  5. **Evening HDRI lighting** — the Kloofendal HDRI is graded in linear radiance to a golden-hour sky and paired with a low warm sun and cool dusk fill.
+  6. **Soft shadows** — PCFSoft sun shadows throw long pine shadows across the trail.
+  7. **Planar reflection** — the frozen tarn renders a mirrored camera pass, blended through the ice roughness mask with frost drifts and fresnel.
+  8. **Subsurface scattering** — wrapped diffuse and backlit transmission make drift crests and snowy boughs glow when the sun is behind them.
+  9. **Snow spray** — instanced ice clumps and soft billboard powder puffs roost from the tyres under speed and wheelspin.
+  10. **Volumetric headlights** — additive light-shaft cones with drifting dust noise, lamp halos and real SpotLights pooling warm light ahead of both vehicles.
+  11. **Cinematic color grading** — an HDR render target feeds a final fullscreen pass with teal/amber split toning, gentle S-curve, saturation lift, vignette, film grain and ACES output.
+- **Effects and feel** — ice ripples, winch cable, procedural engine/squelch audio, chase camera, and radial minimap.
 - **Real assets** — 18 Poly Haven CC0 texture sets, 9 Poly Haven nature models, the Kloofendal HDRI sky, and two Sketchfab CC BY vehicles. Every asset loader is failure-tolerant and falls back to procedural geometry/materials.
-- **Quality modes** — software rasterizers and touch devices automatically use a lightweight mode (no shadows, reduced render scale). Force it with `?quality=low` or `?lite`, or request full quality with `?quality=high`.
+- **Quality modes** — software rasterizers and touch devices use lite mode (0.6 render scale on software GPUs, 1024 px soft shadow map, 512 px planar-reflection target, no MSAA) while still keeping every effect; force it with `?quality=low` or `?lite`, or request the full pipeline with `?quality=high`.
 - **Responsive HUD** — layouts verified down to 280 px wide and in short landscape phone viewports.
 
 ## Project layout
@@ -47,8 +59,9 @@ On phones and tablets, the on-screen directional pad, diff-lock and winch button
 ```
 index.html            HUD markup, import map, credits panel
 styles.css            desktop + responsive/touch HUD styles
-src/main.js           game loop, physics, world building, HUD, audio, camera
-src/assets.js         Poly Haven / Sketchfab loaders, credits registry
+src/main.js           game loop, physics, world building, effects, HUD, audio, camera
+src/winter.js         procedural snow albedo / roughness / ice mask / AO & puff textures
+src/assets.js         Poly Haven / Sketchfab loaders, evening HDRI grade, credits registry
 assets/               textures, models, HDRI, manifest and attribution sidecars
 server.mjs            zero-dependency static file server
 ```
