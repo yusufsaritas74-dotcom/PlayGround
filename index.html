@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800;900&family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
-  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
 <body>
   <main id="game" aria-label="Ridgeline off-road recovery game">
@@ -19,7 +19,7 @@
     <header class="topbar">
       <a class="brand" href="#" aria-label="Ridgeline home"><span class="brand-mark">R</span><span class="brand-copy">RIDGE<span>LINE</span><small>WILD RECOVERY</small></span></a>
       <div class="weather"><span class="weather-icon">☀</span><div><b>ALPINE BASIN</b><small>Clear skies · 06:42 AM</small></div></div>
-      <div class="top-right"><div class="status-pill"><i></i> FIELD OPS ACTIVE</div><button id="soundBtn" class="icon-btn" aria-label="Toggle sound">♫</button><button id="pauseBtn" class="icon-btn" aria-label="Pause game">Ⅱ</button></div>
+      <div class="top-right"><div class="status-pill"><i></i> FIELD OPS ACTIVE</div><button id="creditsBtn" class="icon-btn" aria-label="View asset credits" title="Asset credits">ⓘ</button><button id="resetBtn" class="icon-btn" aria-label="Reset vehicle to trailhead" title="Reset vehicle (R)">↺</button><button id="soundBtn" class="icon-btn" aria-label="Toggle sound" title="Sound (M)">♫</button><button id="pauseBtn" class="icon-btn" aria-label="Pause game" title="Pause (P)">Ⅱ</button></div>
     </header>
     <section class="mission-card">
       <div class="mission-kicker"><span>RECOVERY CONTRACT</span><span class="contract-id"># 04—017</span></div>
@@ -29,28 +29,34 @@
       <div class="progress-track"><i id="progressBar"></i></div>
       <div class="mission-footer"><span>REWARD <b>₡ 1,250</b></span><span>RISK <b class="risk">MODERATE</b></span></div>
     </section>
-    <aside class="objective"><span class="objective-dot"></span><div><small>OBJECTIVE · 126 M</small><b id="objectiveText">Find the stranded scout</b></div><span class="objective-arrow">↗</span></aside>
+    <aside class="objective"><span class="objective-dot"></span><div><small>OBJECTIVE · 126 M</small><b id="objectiveText">Find the stranded scout</b></div><span class="objective-arrow" id="objectiveArrow" title="Direction to scout">↗</span></aside>
     <section class="telemetry">
       <div class="telemetry-head"><span>VEHICLE TELEMETRY</span><span class="live"><i></i> LIVE</span></div>
-      <div class="vehicle-name"><div class="vehicle-icon">▰</div><div><b>BRONCO XLT</b><small>4×4 · 2.7L ECOBOOST</small></div><span class="condition">98%</span></div>
-      <div class="gear-row"><div class="gear"><small>GEAR</small><b id="gear">1<span> / 8</span></b></div><div class="speed"><b id="speed">00</b><span>KM/H</span></div><div class="rpm"><small>RPM</small><b id="rpm">1,050</b><div class="rpm-track"><i id="rpmBar"></i></div></div></div>
+      <div class="vehicle-name"><div class="vehicle-icon">▰</div><div><b>PATROL EXTREME</b><small>4×4 · RECOVERY RIG</small></div><span class="condition">98%</span></div>
+      <div class="gear-row"><div class="gear"><small>GEAR</small><b id="gear">1<span> / 6</span></b></div><div class="speed"><b id="speed">00</b><span>KM/H</span></div><div class="rpm"><small>RPM</small><b id="rpm">1,050</b><div class="rpm-track"><i id="rpmBar"></i></div></div></div>
       <div class="telemetry-bottom"><span><i class="traction-icon">◉</i> <b id="traction">4WD</b></span><span>DIFF LOCK <b id="diffState" class="off">OFF</b></span></div>
     </section>
-    <div class="compass"><div class="compass-ring"><span class="north">N</span><span class="needle">▲</span><span class="compass-line"></span></div><span class="heading" id="heading">NE · 042°</span></div>
+    <div class="compass"><div class="compass-ring"><span class="north">N</span><span class="needle" id="compassNeedle">▲</span><span class="compass-line"></span></div><span class="heading" id="heading">NE · 042°</span></div>
     <div class="minimap-frame"><div class="map-label">FIELD MAP <span>● LIVE</span></div><canvas id="minimap" width="180" height="180"></canvas><div class="map-scale">50 M <i></i> 100 M</div></div>
-    <div class="terrain-tag"><span class="terrain-glyph">〰</span><div><small>UNDER WHEEL</small><b id="terrainName">BOG WATER</b></div><span class="grip">41%<i> GRIP</i></span></div>
-    <div class="winch-hud" id="winchHud"><span class="winch-symbol">⌁</span><div><small>WINCH LINE</small><b id="winchText">READY TO DEPLOY</b></div><div class="tension"><small>TENSION</small><b id="tension">—</b></div></div>
+    <div class="terrain-tag"><span class="terrain-glyph" id="terrainGlyph">〰</span><div><small>UNDER WHEEL</small><b id="terrainName">FIRM TRAIL</b><span class="surface-detail" id="surfaceDetail">DEPTH 0 CM · SLIP 0%</span></div><span class="grip" id="gripValue">92%<i> GRIP</i></span></div>
+    <div class="winch-hud" id="winchHud"><span class="winch-symbol">⌁</span><div><small>WINCH LINE</small><b id="winchText">READY TO DEPLOY</b><span class="tension-bar"><i id="tensionBar"></i></span></div><div class="tension"><small>TENSION</small><b id="tension">—</b></div></div>
     <div class="toast" id="toast">DIFFERENTIAL LOCK ENGAGED</div>
+    <div class="stuck-alert" id="stuckAlert"><b>BOGGED DOWN</b><span>LOCK THE DIFF · ROCK IT IN REVERSE · OR DEPLOY THE WINCH</span></div>
     <div class="crosshair"><i></i><b></b></div>
     <div class="bottom-ui">
       <div class="drive-controls"><div class="control-row"><button data-key="w" class="key up">▲</button></div><div class="control-row"><button data-key="a" class="key">◀</button><button data-key="s" class="key">▼</button><button data-key="d" class="key">▶</button></div><span>DRIVE</span></div>
       <div class="control-hints"><span><kbd>WASD</kbd> DRIVE</span><span><kbd>SPACE</kbd> DIFF LOCK</span><span><kbd>E</kbd> WINCH</span><span><kbd>R</kbd> RESET</span></div>
-      <div class="actions"><button id="diffBtn" class="action-btn"><span class="action-icon">⛓</span><span>DIFF LOCK<small>SPACE</small></span><i id="diffLed"></i></button><button id="winchBtn" class="action-btn winch-action"><span class="action-icon">⌁</span><span>DEPLOY WINCH<small>E</small></span><i></i></button></div>
+      <div class="actions"><button id="diffBtn" class="action-btn"><span class="action-icon">⛓</span><span>DIFF LOCK<small>SPACE</small></span><i id="diffLed"></i></button><button id="winchBtn" class="action-btn winch-action"><span class="action-icon">⌁</span><span id="winchBtnLabel">DEPLOY WINCH<small>E</small></span><i id="winchLed"></i></button></div>
     </div>
     <div class="center-message" id="centerMessage"><div class="message-card"><span class="message-icon">Ⅱ</span><small>FIELD OPS PAUSED</small><b>Take a breath, driver.</b><button id="resumeBtn">RESUME DRIVE <span>→</span></button></div></div>
     <div class="mission-complete" id="completeScreen"><div class="complete-card"><span>CONTRACT COMPLETE</span><h2>GOOD<br><em>WORK.</em></h2><p>The scout is clear. That's one more safe return.</p><div class="reward-line">RECOVERY BONUS <b>+ ₡ 1,250</b></div><button id="continueBtn">BACK TO THE TRAIL <span>→</span></button></div></div>
-    <div class="loading" id="loading"><div class="loading-mark">R</div><b>PREPARING THE TRAIL</b><span>SETTING UP FIELD CONDITIONS</span><i></i></div>
-    <div class="mobile-tip">TOUCH PEDALS TO DRIVE · SWIPE TO LOOK</div>
+    <aside class="credits-panel" id="creditsPanel" aria-label="Asset credits">
+      <div class="credits-head"><b>FIELD ASSET CREDITS</b><button id="creditsClose" aria-label="Close credits">✕</button></div>
+      <p>Environment textures, HDRI skies and nature models are CC0 assets from Poly Haven. The recovery rig and stranded scout are CC BY models from Sketchfab, integrated with live physics and procedural fallbacks.</p>
+      <ul id="creditsList"></ul>
+    </aside>
+    <div class="loading" id="loading"><div class="loading-mark">R</div><b>PREPARING THE TRAIL</b><span id="loadingStatus">SETTING UP FIELD CONDITIONS</span><div class="loading-progress"><i id="loadingBar"></i></div><small id="loadingPercent">0%</small></div>
+    <div class="mobile-tip">TOUCH PADDLES TO DRIVE · DRAG TO LOOK</div>
   </main>
   <script type="module" src="src/main.js"></script>
 </body>
