@@ -1,0 +1,40 @@
+[
+  {
+    "index": 0,
+    "uid": "8164c456f9f8443bbe180d1914ccfae3",
+    "name": "Lowpoly Construction Vehicles Set",
+    "author": "kyuandzo",
+    "authorUrl": "https://sketchfab.com/kyuandzo",
+    "license": "CC Attribution",
+    "licenseUrl": null,
+    "modelUrl": "https://sketchfab.com/3d-models/none-8164c456f9f8443bbe180d1914ccfae3",
+    "thumbnailUrl": "https://media.sketchfab.com/models/8164c456f9f8443bbe180d1914ccfae3/thumbnails/dbfc6c5b054846bea99419cbf2effcef/09965921fa984750a13fd1ea23654135.jpeg",
+    "glbBytes": 7457944,
+    "faceCount": 137766,
+    "vertexCount": 179680,
+    "textureCount": 0,
+    "textureMaxResolution": 0,
+    "animationCount": 0,
+    "animations": [],
+    "thumbnailError": null
+  },
+  {
+    "index": 1,
+    "uid": "d2d1af06374141279ab68ab4b1444ba8",
+    "name": "Simple Car Low Poly",
+    "author": "AFCM",
+    "authorUrl": "https://sketchfab.com/afcm.contact",
+    "license": "CC Attribution",
+    "licenseUrl": null,
+    "modelUrl": "https://sketchfab.com/3d-models/none-d2d1af06374141279ab68ab4b1444ba8",
+    "thumbnailUrl": "https://media.sketchfab.com/models/d2d1af06374141279ab68ab4b1444ba8/thumbnails/780d382fffef423ea3aebe116d458b65/bc5cea08f31942ee8c913baf11c99107.jpeg",
+    "glbBytes": 895040,
+    "faceCount": 11626,
+    "vertexCount": 22995,
+    "textureCount": 0,
+    "textureMaxResolution": 0,
+    "animationCount": 0,
+    "animations": [],
+    "thumbnailError": null
+  }
+]
